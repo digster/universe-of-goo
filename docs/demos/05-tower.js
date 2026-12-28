@@ -4,7 +4,7 @@ import { World } from '../../src/physics/world.js';
 import { makeParticle, pin } from '../../src/physics/particle.js';
 import { makeConstraint, stressRatio } from '../../src/physics/constraint.js';
 
-mountDemo('.demo', ({ ctx, bounds, controls, setOutput, pointer, reset }) => {
+mountDemo('.demo', ({ ctx, bounds, controls, setOutput, reset }) => {
   const world = new World({ bounds, gravity: { x: 0, y: 700 }, iterations: 10, friction: 0.2 });
   const floorY = bounds.h - 10;
   world.addSegment({ x: 0, y: floorY }, { x: bounds.w, y: floorY });

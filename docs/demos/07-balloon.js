@@ -4,7 +4,7 @@ import { World } from '../../src/physics/world.js';
 import { makeGooBall, applyPreStepBehaviour } from '../../src/game/gooball.js';
 import { makeConstraint } from '../../src/physics/constraint.js';
 
-mountDemo('.demo', ({ ctx, bounds, controls, setOutput, pointer, reset }) => {
+mountDemo('.demo', ({ ctx, bounds, controls, setOutput, reset }) => {
   // Demo gravity is softer than the game's 900 so the balloon's fixed
   // liftStrength (420, set in gootypes.js) can clearly overcome it when the
   // toggle is on. At g=100 with a 3-ball chain, net force is ~60 up ON vs
