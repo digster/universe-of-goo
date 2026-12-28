@@ -9,9 +9,10 @@ const valid = () => ({
   balls: [
     { type: 'basic', x: 100, y: 100 },
     { type: 'fixed', x: 200, y: 200, attached: true, pinned: true },
+    { type: 'basic', x: 300, y: 600 },
   ],
   initialStrands: [[0, 1]],
-  goal: { x: 1000, y: 200, radius: 40, required: 3 },
+  goal: { x: 1000, y: 200, radius: 40, required: 1 },
 });
 
 describe('level.validateLevel', () => {
@@ -47,15 +48,39 @@ describe('level.validateLevel', () => {
     l.balls[0].x = 'left';
     expect(() => validateLevel(l)).toThrow(/numeric/);
   });
+
+  // Each of these used to pass validation and then fail later: as a crash in
+  // buildLevel, as NaN positions, or as a level nobody could finish.
+  const broken = {
+    'NaN ball position': [(l) => { l.balls[0].x = NaN; }, /numeric/],
+    'infinite ball position': [(l) => { l.balls[0].y = Infinity; }, /numeric/],
+    'null gravity': [(l) => { l.gravity = null; }, /gravity/],
+    'gravity as a string': [(l) => { l.gravity = 'down'; }, /gravity/],
+    'empty bounds': [(l) => { l.bounds = {}; }, /bounds/],
+    'zero iterations': [(l) => { l.iterations = 0; }, /iterations/],
+    'segment without an endpoint': [(l) => { delete l.static[0].a; }, /static\[0\]/],
+    'unsupported static shape': [(l) => { l.static[0].type = 'circle'; }, /only segment/],
+    'duplicate strand': [(l) => { l.initialStrands.push([1, 0]); }, /duplicates/],
+    'goal without y': [(l) => { delete l.goal.y; }, /goal/],
+    'goal without radius': [(l) => { delete l.goal.radius; }, /goal/],
+    'more required than deliverable': [(l) => { l.goal.required = 2; }, /only 1 balls/],
+  };
+  for (const [name, [damage, message]] of Object.entries(broken)) {
+    it(`rejects ${name}`, () => {
+      const l = valid();
+      damage(l);
+      expect(() => validateLevel(l)).toThrow(message);
+    });
+  }
 });
 
 describe('level.buildLevel', () => {
   it('builds a world, ball list, and goal from a valid spec', () => {
     const scene = buildLevel(valid());
-    expect(scene.world.particles.length).toBe(2);
-    expect(scene.balls.length).toBe(2);
+    expect(scene.world.particles.length).toBe(3);
+    expect(scene.balls.length).toBe(3);
     expect(scene.world.constraints.length).toBe(1);
-    expect(scene.goal.required).toBe(3);
+    expect(scene.goal.required).toBe(1);
     expect(scene.goal.count).toBe(0);
   });
 

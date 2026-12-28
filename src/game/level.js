@@ -14,27 +14,48 @@
 
 import { World } from '../physics/world.js';
 import { makeGooBall } from './gooball.js';
-import { makeConstraint } from '../physics/constraint.js';
 import { getType } from './gootypes.js';
+import { connectBalls } from './strands.js';
 
-/** Validate a level spec; throws on malformed input with a readable message. */
+/**
+ * Validate a level spec; throws on malformed input with a readable message.
+ *
+ * Numbers are checked with `Number.isFinite` rather than `typeof`, because a
+ * single NaN position spreads through the constraint solver to every connected
+ * ball and shows up as an empty canvas with no error.
+ */
 export function validateLevel(spec) {
   if (!spec || typeof spec !== 'object') throw new Error('level: missing spec');
   for (const key of ['id', 'name', 'gravity', 'bounds', 'balls', 'goal']) {
     if (!(key in spec)) throw new Error(`level: missing required key "${key}"`);
   }
-  if (!Array.isArray(spec.balls)) throw new Error('level: balls must be array');
-  for (let i = 0; i < spec.balls.length; i++) {
-    const b = spec.balls[i];
-    if (!b || typeof b.type !== 'string') throw new Error(`level: balls[${i}].type missing`);
-    try { getType(b.type); } catch (e) { throw new Error(`level: balls[${i}].${e.message}`); }
-    if (typeof b.x !== 'number' || typeof b.y !== 'number') {
-      throw new Error(`level: balls[${i}] needs numeric x/y`);
-    }
+  if (!isPoint(spec.gravity)) throw new Error('level: gravity must be [x, y] numbers');
+  if (!(spec.bounds?.w > 0) || !(spec.bounds?.h > 0)) {
+    throw new Error('level: bounds needs positive w and h');
   }
-  const strands = spec.initialStrands || [];
-  for (let i = 0; i < strands.length; i++) {
-    const [a, b] = strands[i];
+  if (spec.iterations !== undefined && !(Number.isInteger(spec.iterations) && spec.iterations > 0)) {
+    throw new Error('level: iterations must be a positive integer');
+  }
+
+  if (!Array.isArray(spec.balls)) throw new Error('level: balls must be array');
+  spec.balls.forEach((b, i) => {
+    if (!b || typeof b.type !== 'string') throw new Error(`level: balls[${i}].type missing`);
+    try {
+      getType(b.type);
+    } catch (cause) {
+      throw new Error(`level: balls[${i}].${cause.message}`, { cause });
+    }
+    if (!isPoint([b.x, b.y])) throw new Error(`level: balls[${i}] needs numeric x/y`);
+  });
+
+  (spec.static ?? []).forEach((s, i) => {
+    if (s?.type !== 'segment') throw new Error(`level: static[${i}] only segment is supported, got "${s?.type}"`);
+    if (!isPoint(s.a) || !isPoint(s.b)) throw new Error(`level: static[${i}] needs a and b as [x, y]`);
+  });
+
+  const seen = new Set();
+  (spec.initialStrands ?? []).forEach((pair, i) => {
+    const [a, b] = pair;
     if (!Number.isInteger(a) || !Number.isInteger(b)) {
       throw new Error(`level: initialStrands[${i}] must be [intA, intB]`);
     }
@@ -42,12 +63,32 @@ export function validateLevel(spec) {
       throw new Error(`level: initialStrands[${i}] index out of range`);
     }
     if (a === b) throw new Error(`level: initialStrands[${i}] self-loop`);
+    // Two strands between the same balls would silently double the stiffness.
+    const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+    if (seen.has(key)) throw new Error(`level: initialStrands[${i}] duplicates an earlier strand`);
+    seen.add(key);
+  });
+
+  const { goal } = spec;
+  if (!goal || !isPoint([goal.x, goal.y]) || !(goal.radius > 0)) {
+    throw new Error('level: goal needs numeric x, y and a positive radius');
   }
-  if (!spec.goal || typeof spec.goal.x !== 'number') {
-    throw new Error('level: goal.{x,y,radius,required} required');
+  if (!(Number.isInteger(goal.required) && goal.required > 0)) {
+    throw new Error('level: goal.required must be a positive integer');
+  }
+  // Balls that start with a strand are part of the structure, whatever their
+  // `attached` flag says.
+  const wired = new Set((spec.initialStrands ?? []).flat());
+  const loose = spec.balls.filter((b, i) => (
+    !b.attached && !wired.has(i) && !(b.pinned ?? getType(b.type).pinned)
+  )).length;
+  if (goal.required > loose) {
+    throw new Error(`level: goal.required is ${goal.required} but only ${loose} balls can be delivered`);
   }
   return true;
 }
+
+const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 
 /**
  * Build a live scene from a level spec.
@@ -57,7 +98,6 @@ export function validateLevel(spec) {
  *   balls: Array,
  *   goal: { x:number, y:number, radius:number, required:number, count:number },
  *   name: string, id: string,
- *   freeWalkerCount: number,
  * }}
  */
 export function buildLevel(spec) {
@@ -69,8 +109,7 @@ export function buildLevel(spec) {
     iterations: spec.iterations ?? 8,
   });
 
-  for (const s of spec.static || []) {
-    if (s.type !== 'segment') throw new Error(`level: only segment static supported, got "${s.type}"`);
+  for (const s of spec.static ?? []) {
     world.addSegment({ x: s.a[0], y: s.a[1] }, { x: s.b[0], y: s.b[1] });
   }
 
@@ -83,32 +122,19 @@ export function buildLevel(spec) {
     return ball;
   });
 
-  for (const [ai, bi] of spec.initialStrands || []) {
-    const A = balls[ai];
-    const B = balls[bi];
-    const typeA = getType(A.type);
-    const typeB = getType(B.type);
-    const c = makeConstraint(A.particle, B.particle, {
-      stiffness: Math.min(typeA.strandStiffness, typeB.strandStiffness),
-      maxStretch: Math.min(typeA.strandMaxStretch, typeB.strandMaxStretch),
-      userData: { kind: 'strand', a: A, b: B },
-    });
-    world.addConstraint(c);
-    A.strands.push(c);
-    B.strands.push(c);
+  for (const [ai, bi] of spec.initialStrands ?? []) {
+    connectBalls(world, balls[ai], balls[bi]);
   }
 
   const goal = {
     x: spec.goal.x,
     y: spec.goal.y,
     radius: spec.goal.radius,
-    required: spec.goal.required ?? 1,
+    required: spec.goal.required,
     count: 0,
   };
 
-  const freeWalkerCount = balls.filter((b) => !b.attached && !b.pinned).length;
-
-  return { world, balls, goal, name: spec.name, id: spec.id, freeWalkerCount };
+  return { world, balls, goal, name: spec.name, id: spec.id };
 }
 
 /**

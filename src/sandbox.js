@@ -7,12 +7,12 @@
 // Gestures intentionally mirror the main game (see src/main.js) — the
 // sandbox is "game mode without a goal and with unlimited spawn":
 //
-//   Left-drag empty space → on release, spawn a ball of selectedType.
-//   Left-click a ball     → pin + follow cursor; on release auto-attach
-//                           via the same strandRules the game uses.
-//                           Already-attached balls just reposition.
-//   Right-click           → delete ball or strand under cursor.
-//   Middle-click          → toggle pinned on ball under cursor.
+//   Left-click empty space → spawn a ball of selectedType.
+//   Left-drag a ball       → carry it; on release it attaches via the same
+//                            rules as the game. Already-attached balls just
+//                            reposition.
+//   Right-click            → delete ball or strand under cursor.
+//   Middle-click           → toggle pinned on ball under cursor.
 //
 // While dragging a free walker (zero strands), dashed preview strands show
 // the candidate attachments — same code path as game mode, guaranteeing
@@ -24,18 +24,16 @@
 
 import { Renderer } from './render/renderer.js';
 import { Pointer } from './input/pointer.js';
-import { SandboxController } from './game/sandboxController.js';
-import { GOO_TYPE_NAMES, getType } from './game/gootypes.js';
-import { attachFreeBall, pickAttachmentCandidates } from './game/strandRules.js';
-import { pin, unpin, warpTo } from './physics/particle.js';
-
-const DT = 1 / 60;
-const DRAG_MIN = 4; // pixels — below this, pointerdown+up counts as a click
+import { SandboxController, GRAB_RADIUS } from './game/sandboxController.js';
+import { BallDrag, pickDraggable } from './game/ballDrag.js';
+import { createFixedStep } from './game/fixedStep.js';
 
 const canvas = document.getElementById('stage');
 const renderer = new Renderer(canvas);
-const pointer = new Pointer(canvas);
+const pointer = new Pointer(canvas, renderer.bounds);
 const ctrl = new SandboxController();
+const stepper = createFixedStep();
+const drag = new BallDrag(); // the same carry/attach logic the game uses
 
 const hud = {
   count: document.getElementById('hud-count'),
@@ -45,62 +43,44 @@ const hud = {
   fps: document.getElementById('hud-fps'),
 };
 
+const DRAG_MIN = 4; // below this, a press and release counts as a plain click
+
 let cursor = null;
 
-// --- drag state -----------------------------------------------------------
-// Two gestures based purely on what's under the cursor at pickStart:
-//   'moveBall' — picked a ball; pin + follow cursor; on release auto-attach
-//                if it had no strands, else just reposition (mirrors
-//                game-mode pickStart/pickEnd at src/main.js).
-//   'spawn'    — empty space; release spawns a ball at start position.
-// Pinned balls (fixed type or middle-click pinned) are skipped on pickup
-// to match game-mode behaviour — to move them, unpin first.
-let drag = null; // { kind, ball?, startX, startY, x, y, moved }
+// --- gestures -------------------------------------------------------------
+// What a left press does depends on what is under the cursor:
+//   a loose or attached ball → carry it (see ballDrag.js)
+//   a pinned ball            → nothing; middle-click unpins it first
+//   empty space              → spawn on release, where the press began
+let spawnAt = null;
 
-pointer.on('pickStart', ({ x, y, button }) => {
-  if (button !== 0) return;
+pointer.on('pickStart', ({ x, y }) => {
   cursor = { x, y };
-  const ball = ctrl.pick(x, y);
-  if (ball && !ball.pinned) {
-    drag = { kind: 'moveBall', ball, startX: x, startY: y, x, y, moved: false };
-    // Game-mode-style pickup: pin (invMass=0) so the particle ignores
-    // gravity/constraints while held, and warp it to the cursor.
-    pin(ball.particle);
-    warpTo(ball.particle, x, y);
-  } else if (!ball) {
-    drag = { kind: 'spawn', startX: x, startY: y, x, y, moved: false };
-  }
+  const ball = pickDraggable(ctrl.balls, x, y, GRAB_RADIUS);
+  if (ball) drag.start(ball, x, y);
+  else if (!ctrl.pick(x, y)) spawnAt = { x, y };
 });
 
 pointer.on('drag', ({ x, y }) => {
   cursor = { x, y };
-  if (!drag) return;
-  drag.x = x; drag.y = y;
-  if (Math.hypot(x - drag.startX, y - drag.startY) > DRAG_MIN) drag.moved = true;
-  if (drag.kind === 'moveBall') warpTo(drag.ball.particle, x, y);
+  drag.moveTo(x, y);
 });
 
 pointer.on('pickEnd', ({ x, y }) => {
-  if (!drag) return;
-  if (drag.kind === 'moveBall') {
-    const ball = drag.ball;
-    const type = getType(ball.type);
-    unpin(ball.particle, type.mass);
-    warpTo(ball.particle, x, y);
-    // Free walker (no strands) → run the same attachment rules as game
-    // mode. If the ball was already part of a structure (has strands), we
-    // just keep it where the player dropped it.
-    if (ball.strands.length === 0) {
-      ball.attached = attachFreeBall(ball, ctrl.world, ctrl.balls);
-    } else {
-      ball.attached = true;
-    }
-  } else if (drag.kind === 'spawn') {
-    // A click (or short drag) in empty space → spawn at the click position.
-    ctrl.spawn(ctrl.selectedType, drag.startX, drag.startY);
+  if (drag.ball) {
+    drag.moveTo(x, y);
+    drag.release(ctrl.world, ctrl.balls);
+  } else if (spawnAt) {
+    ctrl.spawn(ctrl.selectedType, spawnAt.x, spawnAt.y);
   }
-  drag = null;
+  spawnAt = null;
 });
+
+/** A line back to where the ball will appear, once the press becomes a drag. */
+function spawnIndicator() {
+  if (!spawnAt || Math.hypot(cursor.x - spawnAt.x, cursor.y - spawnAt.y) <= DRAG_MIN) return [];
+  return [{ from: spawnAt, to: cursor, attachable: true }];
+}
 
 pointer.on('rightClick', ({ x, y }) => ctrl.deleteAt(x, y));
 pointer.on('middleClick', ({ x, y }) => ctrl.togglePinAt(x, y));
@@ -115,8 +95,9 @@ const actions = {
   'toggle-pause':   () => ctrl.togglePaused(),
   'toggle-debug':   () => renderer.toggleDebug(),
   'save':           () => ctrl.save(),
-  'reset':          () => ctrl.restore(),
-  'clear':          () => ctrl.clear(),
+  // Both replace the scene, so let go of any ball that belongs to the old one.
+  'reset':          () => { drag.cancel(); ctrl.restore(); },
+  'clear':          () => { drag.cancel(); ctrl.clear(); },
   'iters-down':     () => ctrl.changeIterations(-1),
   'iters-up':       () => ctrl.changeIterations(+1),
 };
@@ -158,6 +139,9 @@ const keyMap = {
 };
 
 window.addEventListener('keydown', (e) => {
+  // Leave browser shortcuts alone. Without this, Ctrl+C would run "clear" and
+  // wipe the scene.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   // Ignore if the user is typing in an input (future-proof; sandbox has none today).
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   const act = keyMap[e.key];
@@ -180,61 +164,11 @@ window.addEventListener('keydown', (e) => {
 })();
 
 // --- main loop ------------------------------------------------------------
-let last = performance.now();
-let acc = 0;
 requestAnimationFrame(function frame(now) {
-  const delta = Math.min(0.1, (now - last) / 1000);
-  last = now;
-  acc += delta;
-  let steps = 0;
-  while (acc >= DT && steps < 5) {
-    ctrl.tick(cursor, DT);
-    acc -= DT;
-    steps++;
-  }
-
-  // Build drag indicators for the renderer.
-  //   - moveBall:  rubber-band from cursor to held ball PLUS, if it's a
-  //                free walker (zero strands), dashed preview strands to
-  //                each attachment candidate. Same parameters as
-  //                attachFreeBall (radius:160, maxCount:type.maxStrands)
-  //                so the preview is honest — see tests/preview.test.js.
-  //   - spawn:     a faint line from click-down to current cursor while
-  //                the user drags before releasing to spawn.
-  const drags = [];
-  if (drag && drag.kind === 'moveBall') {
-    drags.push({
-      from: cursor,
-      to: drag.ball.particle,
-      attachable: true,
-    });
-    if (drag.ball.strands.length === 0) {
-      const type = getType(drag.ball.type);
-      const candidates = pickAttachmentCandidates(
-        drag.ball.particle,
-        ctrl.balls,
-        ctrl.world.segments,
-        { maxCount: type.maxStrands, radius: 160 }
-      );
-      for (const cand of candidates) {
-        drags.push({
-          from: drag.ball.particle,
-          to: cand.particle,
-          attachable: true,
-          preview: true,
-        });
-      }
-    }
-  } else if (drag && drag.kind === 'spawn' && drag.moved) {
-    drags.push({
-      from: { x: drag.startX, y: drag.startY },
-      to:   { x: drag.x, y: drag.y },
-      attachable: true,
-    });
-  }
+  stepper.advance(now, (dt) => ctrl.tick(cursor, dt));
 
   renderer.draw(ctrl.world, {
-    drags,
+    drags: [...drag.indicators(cursor, ctrl.world, ctrl.balls), ...spawnIndicator()],
     selectedType: ctrl.selectedType,
     gravityEnabled: ctrl.world.gravityEnabled,
     iterations: ctrl.world.iterations,
@@ -249,5 +183,8 @@ requestAnimationFrame(function frame(now) {
   requestAnimationFrame(frame);
 });
 
-// Expose types once for future toolbar customisation without hard-coding.
-export { GOO_TYPE_NAMES };
+// Console handle, matching the game's: `goo.controller.world.gravity.y = 100`.
+window.goo = {
+  controller: ctrl,
+  get heldBall() { return drag.ball; },
+};

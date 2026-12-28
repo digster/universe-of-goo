@@ -39,6 +39,7 @@ export function makeGooBall(typeName, x, y, opts = {}) {
     color: type.color,
     attached: opts.attached ?? pinned,  // pinned balls are always "attached" as anchors
     pinned,
+    held: false,          // currently carried by the player (see ballDrag.js)
     particle,
     strands: [],          // constraints currently connecting this ball
     gazeX: 0,

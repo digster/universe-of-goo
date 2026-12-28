@@ -1,12 +1,9 @@
 // -----------------------------------------------------------------------------
 // Preview honesty tests — "what you see is what you get" for drag previews.
 // -----------------------------------------------------------------------------
-// The drag-preview feature in src/main.js calls `pickAttachmentCandidates`
-// with the SAME args that `attachFreeBall` (in src/game/strandRules.js) uses
-// internally — `radius: 160`, `maxCount: type.maxStrands`. These tests lock in
-// the invariant that the preview set equals the actual strand set produced on
-// release. If someone changes `attachFreeBall`'s params without updating the
-// main.js preview call, these tests fail.
+// BallDrag draws the preview from `attachmentTargets`, and `attachFreeBall`
+// builds strands from the same function. These tests pin down that the preview
+// set equals the strand set produced on release.
 //
 // Tests mirror the scenarios the player encounters:
 //   1. Inside radius → preview lists candidates, attachFreeBall builds strands
@@ -17,23 +14,12 @@
 // -----------------------------------------------------------------------------
 
 import { describe, it, expect } from 'vitest';
-import { pickAttachmentCandidates, attachFreeBall } from '../src/game/strandRules.js';
+import { attachmentTargets, attachFreeBall } from '../src/game/strandRules.js';
 import { makeGooBall } from '../src/game/gooball.js';
 import { warpTo } from '../src/physics/particle.js';
-import { getType } from '../src/game/gootypes.js';
 import { World } from '../src/physics/world.js';
 
-// Mirror of main.js's preview call — if this drifts from `attachFreeBall`,
-// tests here catch it by comparing resulting strand sets.
-function previewFor(freeBall, world, allBalls) {
-  const type = getType(freeBall.type);
-  return pickAttachmentCandidates(
-    freeBall.particle,
-    allBalls,
-    world.segments,
-    { maxCount: type.maxStrands, radius: 160 }
-  );
-}
+const previewFor = attachmentTargets;
 
 // Given a strand constraint whose userData links to `free` on one side, return
 // the ball on the other side. Used to extract the actual attachment targets.

@@ -13,9 +13,12 @@
 // This is the game's most game-specific logic; it deserves tests.
 // -----------------------------------------------------------------------------
 
-import { makeConstraint } from '../physics/constraint.js';
 import { segmentsIntersect } from '../physics/vec2.js';
 import { getType } from './gootypes.js';
+import { connectBalls } from './strands.js';
+
+/** How far a dropped ball can reach to form a strand (world units). */
+export const ATTACH_RADIUS = 160;
 
 /**
  * Pick candidate attached balls for a freshly-placed ball at (x, y).
@@ -24,7 +27,7 @@ import { getType } from './gootypes.js';
  * @param {Array} balls                             All goo balls in the world.
  * @param {Array<{a:{x,y},b:{x,y}}>} segments       Static geometry.
  * @param {Object} [opts]
- * @param {number} [opts.radius=140]                Search radius (world units).
+ * @param {number} [opts.radius=ATTACH_RADIUS]      Search radius (world units).
  * @param {number} [opts.maxCount=2]                Cap candidates returned.
  * @param {boolean}[opts.lineOfSight=true]          If true, reject candidates blocked by a static segment.
  * @param {number} [opts.minDistance=20]            Reject zero-length / overlapping strands.
@@ -32,7 +35,7 @@ import { getType } from './gootypes.js';
  */
 export function pickAttachmentCandidates(pos, balls, segments, opts = {}) {
   const {
-    radius = 140,
+    radius = ATTACH_RADIUS,
     maxCount = 2,
     lineOfSight = true,
     minDistance = 20,
@@ -73,41 +76,33 @@ export function pickAttachmentCandidates(pos, balls, segments, opts = {}) {
 }
 
 /**
- * Try to attach a free ball to the existing structure by creating up to
- * `type.maxStrands` constraints. Returns true on success.
+ * The balls `ball` would attach to if it were dropped where it is now.
  *
- * @param {ReturnType<import('./gooball.js').makeGooBall>} freeBall
+ * Both the drag preview and the real attachment call this one function, which
+ * is what guarantees that the dashed lines never lie.
+ *
+ * @param {ReturnType<import('./gooball.js').makeGooBall>} ball
  * @param {import('../physics/world.js').World} world
  * @param {Array} allBalls   Full goo-ball list.
- * @returns {boolean}
+ * @param {Object} [overrides]  Any `pickAttachmentCandidates` option. The docs
+ *                              use this to put K and R on sliders.
  */
-export function attachFreeBall(freeBall, world, allBalls) {
-  if (freeBall.attached) return true;
+export function attachmentTargets(ball, world, allBalls, overrides = {}) {
+  return pickAttachmentCandidates(ball.particle, allBalls, world.segments, {
+    maxCount: getType(ball.type).maxStrands,
+    ...overrides,
+  });
+}
 
-  const type = getType(freeBall.type);
-  const candidates = pickAttachmentCandidates(
-    freeBall.particle,
-    allBalls,
-    world.segments,
-    { maxCount: type.maxStrands, radius: 160 }
-  );
-
-  if (candidates.length === 0) return false;
-
-  for (const other of candidates) {
-    const otherType = getType(other.type);
-    const stiffness = Math.min(type.strandStiffness, otherType.strandStiffness);
-    const maxStretch = Math.min(type.strandMaxStretch, otherType.strandMaxStretch);
-    const c = makeConstraint(freeBall.particle, other.particle, {
-      stiffness,
-      maxStretch,
-      userData: { kind: 'strand', a: freeBall, b: other },
-    });
-    world.addConstraint(c);
-    freeBall.strands.push(c);
-    other.strands.push(c);
+/**
+ * Try to attach a loose ball to the structure, creating one strand per target.
+ *
+ * @returns {boolean} true if the ball is now part of the structure.
+ */
+export function attachFreeBall(ball, world, allBalls, overrides) {
+  if (ball.attached) return true;
+  for (const target of attachmentTargets(ball, world, allBalls, overrides)) {
+    connectBalls(world, ball, target);
   }
-
-  freeBall.attached = true;
-  return true;
+  return ball.attached;
 }
