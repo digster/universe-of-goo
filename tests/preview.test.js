@@ -10,7 +10,7 @@
 //      to exactly those candidates.
 //   2. Outside radius → empty preview, no attachment.
 //   3. Line-of-sight blocked → empty preview, no attachment.
-//   4. Saturated neighbour → excluded from preview AND from attachment.
+//   4. Balloons → excluded from preview AND from attachment.
 // -----------------------------------------------------------------------------
 
 import { describe, it, expect } from 'vitest';
@@ -88,22 +88,15 @@ describe('drag preview honesty', () => {
     expect(free.strands).toHaveLength(0);
   });
 
-  it('preview excludes candidates whose strand budget is saturated', () => {
-    const { world, balls, free, a } = makeScene();
-    // Saturate ball `a`: basic.maxStrands = 2. Push two dummy strand refs.
-    a.strands.push({}, {});
-    warpTo(free.particle, 230, 230);
+  it('preview leaves out balloons, and so does the attachment', () => {
+    const { world, balls, free } = makeScene();
+    const balloon = makeGooBall('balloon', 240, 250, { attached: true });
+    balls.push(balloon);
+    warpTo(free.particle, 230, 290); // the balloon is the nearest ball
 
-    const preview = previewFor(free, world, balls);
-    expect(preview).not.toContain(a);
-
-    const ok = attachFreeBall(free, world, balls);
-    if (ok) {
-      // If anything did attach, it cannot be `a`.
-      for (const s of free.strands) {
-        expect(otherEnd(s, free)).not.toBe(a);
-      }
-    }
+    expect(previewFor(free, world, balls)).not.toContain(balloon);
+    expect(attachFreeBall(free, world, balls)).toBe(true);
+    expect(free.strands.map((s) => otherEnd(s, free))).not.toContain(balloon);
   });
 
   it('preview order matches distance-ranked reality (nearest first)', () => {

@@ -24,6 +24,7 @@ export class BallDrag {
     this.cancel();
     this.ball = ball;
     ball.held = true;
+    ball.walk = null; // it lets go of whatever it was climbing
     pin(ball.particle, x, y);
   }
 

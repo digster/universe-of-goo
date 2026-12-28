@@ -15,19 +15,20 @@
 //                       any more; sandbox mirrors game-mode auto-attach)
 //   clear()           → remove all balls and strands
 //   save() / restore()→ localStorage snapshot
-//   tick(cursor, dt)  → per-frame pre-step behaviour + physics step
+//   tick(cursor, dt)  → one step of the shared game simulation
 //
 // State is kept flat: the controller does not subclass anything, so the
 // sandbox boot file reads top-to-bottom.
 // -----------------------------------------------------------------------------
 
 import { World } from '../physics/world.js';
-import { makeGooBall, applyPreStepBehaviour } from './gooball.js';
+import { makeGooBall } from './gooball.js';
 import { pin, unpin } from '../physics/particle.js';
 import { getType } from './gootypes.js';
 import { closestPointOnSegment } from '../physics/vec2.js';
 import { nearestBall } from './ballDrag.js';
-import { connectBalls, disconnectStrand, pruneBrokenStrands, removeBall } from './strands.js';
+import { connectBalls, disconnectStrand, removeBall } from './strands.js';
+import { stepScene } from './simulation.js';
 
 const STORAGE_KEY = 'universe-of-goo.sandbox.v1';
 export const GRAB_RADIUS = 24;
@@ -59,9 +60,9 @@ export class SandboxController {
   // --- entity operations -------------------------------------------------
   // Spawn semantics mirror the game: `fixed` balls are anchors (attached =
   // true, pinned), so they're immediately valid attachment candidates.
-  // All other types spawn as free walkers (attached = false) — they fall
-  // and only attach when the player drags + releases them near other balls,
-  // exactly like dragging a free walker in game mode. We rely on the
+  // All other types spawn loose (attached = false): they fall, walk to the
+  // nearest structure and climb it, and only become part of it when the player
+  // drags and releases them near it, exactly as in game mode. We rely on the
   // `attached: opts.attached ?? pinned` default in makeGooBall().
   spawn(typeName, x, y, opts) {
     const ball = makeGooBall(typeName, x, y, opts);
@@ -200,10 +201,7 @@ export class SandboxController {
   // --- per-frame tick ----------------------------------------------------
   tick(cursor, dt) {
     if (this.paused) return;
-    for (const b of this.balls) applyPreStepBehaviour(b, this.world, cursor);
-    this.world.step(dt);
-
-    pruneBrokenStrands(this.balls);
+    stepScene(this, dt, { cursor }); // the controller has the shape of a scene
   }
 }
 

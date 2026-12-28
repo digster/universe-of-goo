@@ -7,10 +7,14 @@
 // a ~20-line file and extending to more types is trivially PR-sized.
 //
 // Mechanics:
-//   basic    — default mass; 2 max strands; walks when free (no force).
-//   balloon  — constant upward pull; 1 max strand; distinctive color.
-//   sticky   — high strand stiffness; 3 max strands; bigger maxStretch.
+//   basic    — the default builder: forms 2 strands; walks when loose.
+//   balloon  — pulls upward; hangs on by 1 strand and nothing attaches to it.
+//   sticky   — stiffer, stretchier strands, and forms 3 of them; heavier.
 //   fixed    — pinned (invMass=0); never moves; used as level anchors.
+//
+// `maxStrands` limits the strands a ball forms when it is PLACED. Later balls
+// may attach to it freely. Counting those too would leave a basic ball full as
+// soon as it was placed, and a tower could never grow past its first storey.
 // -----------------------------------------------------------------------------
 
 /**
@@ -19,11 +23,13 @@
  * @property {string}  color
  * @property {number}  mass
  * @property {number}  radius
- * @property {number}  maxStrands
+ * @property {number}  maxStrands        Strands this ball forms when placed.
+ * @property {boolean} acceptsStrands    Whether other balls may attach to it.
  * @property {number}  strandStiffness   In [0, 1].
  * @property {number}  strandMaxStretch  Ratio; Infinity for unbreakable.
- * @property {number}  liftStrength      Per-frame upward force while attached (0 = none).
- * @property {boolean} walker            Walks along strands when not attached.
+ * @property {number}  liftStrength      Upward force while attached (0 = none).
+ * @property {number}  looseLift         Upward force while loose.
+ * @property {boolean} walker            Walks and climbs when loose, and can be delivered.
  * @property {boolean} pinned            If true, attach with invMass = 0.
  */
 
@@ -35,9 +41,11 @@ export const GOO_TYPES = {
     mass: 1,
     radius: 14,
     maxStrands: 2,
+    acceptsStrands: true,
     strandStiffness: 0.9,
     strandMaxStretch: 2.2,
     liftStrength: 0,
+    looseLift: 0,
     walker: true,
     pinned: false,
   },
@@ -47,9 +55,14 @@ export const GOO_TYPES = {
     mass: 0.6,
     radius: 15,
     maxStrands: 1,
+    acceptsStrands: false,
     strandStiffness: 0.8,
     strandMaxStretch: 2.4,
-    liftStrength: 420,
+    // Against the game's gravity of 900 a balloon weighs 0.6 × 900 = 540, so
+    // attached it has 1260 to spare: enough for one basic ball (900) and part
+    // of another. Loose, it rises at a drift instead of shooting off.
+    liftStrength: 1800,
+    looseLift: 630,
     walker: false,
     pinned: false,
   },
@@ -59,9 +72,11 @@ export const GOO_TYPES = {
     mass: 1.3,
     radius: 14,
     maxStrands: 3,
+    acceptsStrands: true,
     strandStiffness: 1.0,
     strandMaxStretch: 2.8,
     liftStrength: 0,
+    looseLift: 0,
     walker: true,
     pinned: false,
   },
@@ -71,9 +86,11 @@ export const GOO_TYPES = {
     mass: 1,
     radius: 14,
     maxStrands: 4,
+    acceptsStrands: true,
     strandStiffness: 1.0,
     strandMaxStretch: Infinity,
     liftStrength: 0,
+    looseLift: 0,
     walker: false,
     pinned: true,
   },

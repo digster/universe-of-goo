@@ -63,7 +63,7 @@ export class Renderer {
    *
    * @param {import('../physics/world.js').World} world
    * @param {Object} scene
-   * @param {Object} [scene.goal]            Goal pipe {x, y, radius, required, count}
+   * @param {Object} [scene.goal]            Goal pipe (see the typedef in game/goal.js)
    * @param {Array}  [scene.drags]           Active drag indicators [{from:{x,y}, to:{x,y}, attachable:bool, preview?:bool}]
    *                                          When `preview` is true the entry is rendered as a faded goo-yellow dashed
    *                                          line representing a strand that would form on release.
@@ -100,13 +100,18 @@ export class Renderer {
     // --- 3. goal pipe ---
     if (scene.goal) {
       const g = scene.goal;
-      // outer ring
-      circle(ctx, g.x, g.y, g.radius + 10, null, 'rgba(125,211,252,0.28)', 2);
-      // suction ring
-      circle(ctx, g.x, g.y, g.radius, 'rgba(125,211,252,0.15)', '#7dd3fc', 2);
-      // animated inner glow
-      const pulse = 0.6 + 0.4 * Math.sin(performance.now() * 0.003);
-      circle(ctx, g.x, g.y, g.radius * 0.55 * pulse, 'rgba(125,211,252,0.45)', null);
+      const open = Boolean(g.entry);
+      // Outer ring = how close the structure must get. Dashed while the pipe is
+      // shut, solid once something has reached it.
+      ctx.save();
+      if (!open) ctx.setLineDash([8, 8]);
+      circle(ctx, g.x, g.y, g.reach, null, open ? 'rgba(134,239,172,0.7)' : 'rgba(125,211,252,0.3)', 2);
+      ctx.restore();
+      if (open) line(ctx, g.entry.particle, g, 'rgba(134,239,172,0.35)', 6);
+      circle(ctx, g.x, g.y, g.radius, open ? 'rgba(134,239,172,0.2)' : 'rgba(125,211,252,0.12)', open ? '#86efac' : '#7dd3fc', 2);
+      // The inner glow only pulses while the pipe is pulling.
+      const pulse = open ? 0.6 + 0.4 * Math.sin(performance.now() * 0.006) : 0.35;
+      circle(ctx, g.x, g.y, g.radius * 0.55 * pulse, open ? 'rgba(134,239,172,0.5)' : 'rgba(125,211,252,0.35)', null);
       if (typeof g.count === 'number' && typeof g.required === 'number') {
         text(ctx, `${g.count} / ${g.required}`, g.x, g.y + g.radius + 18,
           { color: '#e8ecf4', size: 14, align: 'center' });

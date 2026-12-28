@@ -15,6 +15,7 @@
 import { World } from '../physics/world.js';
 import { makeGooBall } from './gooball.js';
 import { getType } from './gootypes.js';
+import { DEFAULT_REACH } from './goal.js';
 import { connectBalls } from './strands.js';
 
 /**
@@ -76,14 +77,18 @@ export function validateLevel(spec) {
   if (!(Number.isInteger(goal.required) && goal.required > 0)) {
     throw new Error('level: goal.required must be a positive integer');
   }
+  if (goal.reach !== undefined && !(goal.reach >= goal.radius)) {
+    throw new Error('level: goal.reach must be at least goal.radius');
+  }
   // Balls that start with a strand are part of the structure, whatever their
   // `attached` flag says.
   const wired = new Set((spec.initialStrands ?? []).flat());
-  const loose = spec.balls.filter((b, i) => (
-    !b.attached && !wired.has(i) && !(b.pinned ?? getType(b.type).pinned)
-  )).length;
-  if (goal.required > loose) {
-    throw new Error(`level: goal.required is ${goal.required} but only ${loose} balls can be delivered`);
+  const walkers = spec.balls.filter((b, i) => {
+    const type = getType(b.type);
+    return type.walker && !b.attached && !wired.has(i) && !(b.pinned ?? type.pinned);
+  }).length;
+  if (goal.required > walkers) {
+    throw new Error(`level: goal.required is ${goal.required} but only ${walkers} balls can be delivered`);
   }
   return true;
 }
@@ -96,7 +101,7 @@ const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFi
  * @returns {{
  *   world: World,
  *   balls: Array,
- *   goal: { x:number, y:number, radius:number, required:number, count:number },
+ *   goal: import('./goal.js').Goal,
  *   name: string, id: string,
  * }}
  */
@@ -130,8 +135,10 @@ export function buildLevel(spec) {
     x: spec.goal.x,
     y: spec.goal.y,
     radius: spec.goal.radius,
+    reach: spec.goal.reach ?? spec.goal.radius + DEFAULT_REACH,
     required: spec.goal.required,
     count: 0,
+    entry: null,
   };
 
   return { world, balls, goal, name: spec.name, id: spec.id };

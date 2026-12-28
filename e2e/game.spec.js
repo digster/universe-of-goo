@@ -104,6 +104,30 @@ test.describe('level flow', () => {
   });
 });
 
+test.describe('playing', () => {
+  // The unit tests win every level through the game rules. This one does it with
+  // a mouse, through the pointer, renderer and overlay as well.
+  test('level 1 can be won by building with the mouse', async ({ page }) => {
+    await openGame(page);
+    for (const [x, y] of [[740, 480], [690, 395], [790, 395], [745, 310], [820, 310]]) {
+      await dragTo(page, await looseBall(page), { x, y });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+    }
+    expect(await page.evaluate(() => window.goo.scene.goal.entry !== null)).toBe(true);
+    await expect(page.locator('#overlay-title')).toHaveText('Level complete', { timeout: 20_000 });
+  });
+
+  test('a ball dropped on the pipe is not counted', async ({ page }) => {
+    await openGame(page);
+    const pipe = await page.evaluate(() => ({ x: window.goo.scene.goal.x, y: window.goo.scene.goal.y }));
+    await dragTo(page, await looseBall(page), pipe);
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    await expect(page.locator('#hud-count')).toHaveText('0 / 4');
+  });
+});
+
 test.describe('layout', () => {
   // Regression: wide windows used to push the floor off screen and tall ones
   // stretched the scene to more than twice its height.

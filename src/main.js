@@ -6,18 +6,17 @@
 //   2. Wire up the Renderer, Pointer input, HUD and overlay DOM elements.
 //   3. Run the fixed-step game loop.
 //   4. Hand pointer gestures to `BallDrag`, which carries and attaches balls.
-//   5. After each step: tick the goal and check for a win or a loss.
+//   5. After each step, check for a win or a loss.
 // -----------------------------------------------------------------------------
 
 import { fetchLevel, buildLevel } from './game/level.js';
 import { Renderer } from './render/renderer.js';
 import { Pointer } from './input/pointer.js';
-import { applyPreStepBehaviour } from './game/gooball.js';
-import { tickGoal, levelOutcome } from './game/goal.js';
+import { levelOutcome } from './game/goal.js';
+import { stepScene } from './game/simulation.js';
 import { createGameState, setState } from './game/gameState.js';
 import { BallDrag, pickDraggable } from './game/ballDrag.js';
 import { createFixedStep } from './game/fixedStep.js';
-import { pruneBrokenStrands } from './game/strands.js';
 
 const LEVELS = ['01-first-tower', '02-chasm', '03-balloon-lift'];
 const GRAB_RADIUS = 40;
@@ -148,13 +147,9 @@ requestAnimationFrame(function frame(now) {
 
 /** One physics step plus game rules. Returns false once the level is over. */
 function step(dt) {
-  const { world, balls, goal } = scene;
-  for (const b of balls) applyPreStepBehaviour(b, world, cursor);
-  world.step(dt);
-  pruneBrokenStrands(balls);
-  tickGoal(goal, balls, world);
+  stepScene(scene, dt, { cursor });
 
-  const outcome = levelOutcome(goal, balls);
+  const outcome = levelOutcome(scene.goal, scene.balls);
   if (outcome === 'won' || outcome === 'lost') {
     endLevel(outcome);
     return false;

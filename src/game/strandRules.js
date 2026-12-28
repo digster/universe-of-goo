@@ -8,7 +8,10 @@
 //   2. Of those, which K (bounded by the new ball's maxStrands) should we
 //      actually connect to?
 //   3. Are any blocked by static geometry (line-of-sight)?
-//   4. Do any candidates already have maxStrands on themselves?
+//   4. Does the candidate's type accept strands at all? (Balloons do not.)
+//
+// There is deliberately no limit on how many balls attach to one candidate; see
+// the note on `maxStrands` in gootypes.js.
 //
 // This is the game's most game-specific logic; it deserves tests.
 // -----------------------------------------------------------------------------
@@ -45,7 +48,7 @@ export function pickAttachmentCandidates(pos, balls, segments, opts = {}) {
   const scored = [];
 
   for (const b of balls) {
-    if (!b.attached) continue;
+    if (!b.attached || !getType(b.type).acceptsStrands) continue;
 
     const dx = b.particle.x - pos.x;
     const dy = b.particle.y - pos.y;
@@ -63,10 +66,6 @@ export function pickAttachmentCandidates(pos, balls, segments, opts = {}) {
       }
       if (blocked) continue;
     }
-
-    // Skip balls that have saturated their strand budget.
-    const bType = getType(b.type);
-    if (b.strands.length >= bType.maxStrands) continue;
 
     scored.push({ ball: b, d2 });
   }
