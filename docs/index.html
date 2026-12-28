@@ -84,12 +84,12 @@
         <a class="hero-card" href="./pages/06-gooball.html">
           <span class="num">06</span>
           <h3>Full goo ball</h3>
-          <p>Drop balls near a seed tower; watch the <em>K-nearest with line-of-sight</em> rule decide which strands form.</p>
+          <p>Drop balls near a seed tower; watch the <em>K-nearest with line-of-sight</em> rule decide which strands form, and loose balls climb what you built.</p>
         </a>
         <a class="hero-card" href="./pages/07-balloon.html">
           <span class="num">07</span>
           <h3>Balloon lift</h3>
-          <p>Per-particle force accumulators. One ball lifts an entire chain when the attached weight is under budget.</p>
+          <p>Per-particle force accumulators. Balloons hold up a chain as long as its weight stays within their lift.</p>
         </a>
       </div>
 
@@ -110,7 +110,7 @@
 
       <h2>Project layout</h2>
       <pre><code>src/physics/    Verlet, constraints, collision — pure math, no DOM
-src/game/       Goo types, strand rules, level loader, goals
+src/game/       Goo types, strand rules, walkers, level loader, goals
 src/render/     Canvas 2D draw layer
 src/input/      Unified pointer (mouse + touch)
 docs/demos/     Interactive demos on this site

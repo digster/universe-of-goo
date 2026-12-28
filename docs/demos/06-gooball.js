@@ -1,73 +1,66 @@
-// Demo 06 — strand-attachment rules with live K (maxCount) and R (radius).
-// A seed tower is placed; click to drop a new basic ball; it attaches to the
-// nearest K attached balls within R (respecting line-of-sight).
+// Demo 06 — strand-attachment rules with live K (maxStrands) and R (radius).
+// Click to drop a basic ball. It attaches to the nearest K structure balls
+// within R that it can see. A ball that finds none stays loose, walks to the
+// tower and climbs it. All of that is the game's own code; only the drawing is
+// local to this page.
 import { mountDemo, clearDemo } from './harness.js';
 import { World } from '../../src/physics/world.js';
-import { makeGooBall, applyPreStepBehaviour } from '../../src/game/gooball.js';
-import { attachFreeBall, pickAttachmentCandidates } from '../../src/game/strandRules.js';
+import { makeGooBall } from '../../src/game/gooball.js';
+import { attachFreeBall } from '../../src/game/strandRules.js';
+import { connectBalls } from '../../src/game/strands.js';
+import { stepScene } from '../../src/game/simulation.js';
 
 mountDemo('.demo', ({ ctx, bounds, controls, setOutput, pointer, reset }) => {
-  const world = new World({ bounds, gravity: { x: 0, y: 700 }, iterations: 8, friction: 0.2 });
+  const world = new World({ bounds });
   const floorY = bounds.h - 10;
+  const cx = bounds.w * 0.5;
   world.addSegment({ x: 0, y: floorY }, { x: bounds.w, y: floorY });
+  // A wall for the line-of-sight rule, with a gap below for walkers.
+  world.addSegment({ x: cx + 110, y: floorY - 200 }, { x: cx + 110, y: floorY - 50 });
 
   const balls = [];
-  const addBall = (type, x, y, opts = {}) => {
-    const b = makeGooBall(type, x, y, opts);
+  const addBall = (type, x, y) => {
+    const b = makeGooBall(type, x, y);
     world.addParticle(b.particle);
     balls.push(b);
     return b;
   };
-  const anchor = addBall('fixed', bounds.w * 0.5, floorY - 10, { pinned: true, attached: true });
-  const seed = [
-    addBall('basic', bounds.w * 0.5 - 40, floorY - 60, { attached: true }),
-    addBall('basic', bounds.w * 0.5 + 40, floorY - 60, { attached: true }),
-    addBall('basic', bounds.w * 0.5, floorY - 110, { attached: true }),
-  ];
-  // Initial strands so the seed is a rigid triangle on the anchor.
-  for (const s of seed) attachFreeBall(s, world, [anchor, ...seed]);
+  // Seed tower: two anchors, then triangles on top.
+  const A = addBall('fixed', cx - 50, floorY - 16);
+  const B = addBall('fixed', cx + 50, floorY - 16);
+  const C = addBall('basic', cx - 45, floorY - 100);
+  const D = addBall('basic', cx + 45, floorY - 100);
+  const E = addBall('basic', cx, floorY - 170);
+  for (const [a, b] of [[A, C], [B, D], [A, D], [C, D], [C, E], [D, E]]) connectBalls(world, a, b);
 
   pointer.on('down', ({ x, y }) => {
-    const free = makeGooBall('basic', x, y, { attached: false });
-    world.addParticle(free.particle);
-    balls.push(free);
-    const type = { maxStrands: Math.round(controls.maxStrands.value) };
-    const candidates = pickAttachmentCandidates(
-      free.particle, balls, world.segments,
-      { maxCount: type.maxStrands, radius: controls.radius.value, lineOfSight: true }
-    );
-    for (const other of candidates) {
-      world.addConstraint({
-        a: free.particle, b: other.particle,
-        restLength: Math.hypot(other.particle.x - free.particle.x, other.particle.y - free.particle.y),
-        stiffness: 0.9, maxStretch: 2.5, broken: false,
-        userData: { kind: 'strand', a: free, b: other },
-      });
-    }
-    free.attached = candidates.length > 0;
+    attachFreeBall(addBall('basic', x, y), world, balls, {
+      maxCount: controls.maxStrands.value,
+      radius: controls.radius.value,
+    });
   });
 
   return (dt) => {
     if (controls.reset.pressed) { reset(); return; }
-    for (const b of balls) applyPreStepBehaviour(b, world, null);
-    world.step(dt);
+    stepScene({ world, balls }, dt);
 
     clearDemo(ctx, bounds);
-    for (const c of world.constraints) {
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(c.a.x, c.a.y); ctx.lineTo(c.b.x, c.b.y); ctx.stroke();
+    ctx.strokeStyle = '#465069'; ctx.lineWidth = 4;
+    for (const { a, b } of world.segments) {
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
-    for (const b of balls) {
-      ctx.fillStyle = b.color; ctx.strokeStyle = b.pinned ? '#fbbf24' : '#0b0f1c';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(b.particle.x, b.particle.y, b.particle.radius, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
+    for (const { a, b } of world.constraints) {
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
-    ctx.strokeStyle = '#2a3347'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(0, floorY); ctx.lineTo(bounds.w, floorY); ctx.stroke();
+    ctx.strokeStyle = '#0b0f1c'; ctx.lineWidth = 2;
+    for (const { particle: p, color } of balls) {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
 
-    setOutput('maxStrands', Math.round(controls.maxStrands.value));
-    setOutput('radius', controls.radius.value.toFixed(0));
+    setOutput('maxStrands', controls.maxStrands.value);
+    setOutput('radius', controls.radius.value);
     setOutput('balls', balls.length);
     setOutput('strands', world.constraints.length);
   };

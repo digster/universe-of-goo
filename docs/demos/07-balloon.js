@@ -1,51 +1,48 @@
-// Demo 07 — balloon lift: a chain with a balloon at the top, toggle lift.
+// Demo 07 — balloon lift: a chain held up by two balloons, toggle lift.
 import { mountDemo, clearDemo } from './harness.js';
 import { World } from '../../src/physics/world.js';
 import { makeGooBall, applyPreStepBehaviour } from '../../src/game/gooball.js';
-import { makeConstraint } from '../../src/physics/constraint.js';
+import { connectBalls } from '../../src/game/strands.js';
 
 mountDemo('.demo', ({ ctx, bounds, controls, setOutput, reset }) => {
-  // Demo gravity is softer than the game's 900 so the balloon's fixed
-  // liftStrength (420, set in gootypes.js) can clearly overcome it when the
-  // toggle is on. At g=100 with a 3-ball chain, net force is ~60 up ON vs
-  // ~360 down OFF — a 6× delta that reads plainly on screen.
-  const world = new World({ bounds, gravity: { x: 0, y: 100 }, iterations: 8, friction: 0.2 });
+  // Same gravity and lift as the game. Two basic balls weigh 1800 and two
+  // balloons have 2520 to spare, so the chain rises; one balloon would not do.
+  const world = new World({ bounds });
   const floorY = bounds.h - 10;
   world.addSegment({ x: 0, y: floorY }, { x: bounds.w, y: floorY });
 
   const cx = bounds.w * 0.5;
-  const anchor = makeGooBall('fixed', cx, floorY - 10, { attached: true, pinned: true });
+  const anchor = makeGooBall('fixed', cx, floorY - 16);
   world.addParticle(anchor.particle);
 
-  // Chain starts pre-extended at rest length (40 px links), but with sub-pixel
-  // x-jitter on each free ball. A perfectly aligned vertical chain under
-  // perfectly vertical gravity sits in an unstable equilibrium — gravity
-  // cannot tip it when lift is off, and the toggle would appear to do nothing.
-  // The jitter seeds the tipping direction, so lift-off collapses the chain
-  // toward the floor while lift-on holds it upright. Same trick as 05-tower.
+  // Chain starts pre-extended at rest length, but with sub-pixel x-jitter on
+  // each free ball. A perfectly aligned vertical chain under perfectly vertical
+  // gravity sits in an unstable equilibrium: gravity cannot tip it when lift is
+  // off, and the toggle would appear to do nothing. The jitter seeds the tipping
+  // direction. Same trick as 05-tower.
   const jitter = () => (Math.random() - 0.5) * 0.4;
-  const chain = [];
-  for (let i = 0; i < 3; i++) {
-    const b = makeGooBall('basic', cx + jitter(), floorY - 50 - i * 40, { attached: true });
-    world.addParticle(b.particle); chain.push(b);
-  }
-  const balloon = makeGooBall('balloon', cx + jitter(), floorY - 170, { attached: true });
-  world.addParticle(balloon.particle);
+  const add = (type, up) => {
+    const b = makeGooBall(type, cx + jitter(), floorY - up);
+    world.addParticle(b.particle);
+    return b;
+  };
+  const lower = add('basic', 75);
+  const upper = add('basic', 135);
+  // Different string lengths, or the balloons would float on the same spot.
+  const balloons = [add('balloon', 185), add('balloon', 225)];
+  const balls = [anchor, lower, upper, ...balloons];
 
-  const link = (a, b) => world.addConstraint(
-    makeConstraint(a.particle, b.particle, { stiffness: 0.9, maxStretch: 2.6 })
-  );
-  link(anchor, chain[0]);
-  for (let i = 0; i < chain.length - 1; i++) link(chain[i], chain[i + 1]);
-  link(chain[chain.length - 1], balloon);
+  connectBalls(world, anchor, lower);
+  connectBalls(world, lower, upper);
+  for (const b of balloons) connectBalls(world, upper, b);
 
   return (dt) => {
     if (controls.reset.pressed) { reset(); return; }
     const liftOn = controls.lift.value;
-    // When lift is off, skip the balloon's pre-step hook so its liftStrength
+    // When lift is off, skip the balloons' pre-step hook so their liftStrength
     // force is not accumulated — gravity alone pulls the chain back down.
-    for (const b of [anchor, ...chain, balloon]) {
-      if (b === balloon && !liftOn) continue;
+    for (const b of balls) {
+      if (b.type === 'balloon' && !liftOn) continue;
       applyPreStepBehaviour(b, world, null);
     }
     world.step(dt);
@@ -55,7 +52,7 @@ mountDemo('.demo', ({ ctx, bounds, controls, setOutput, reset }) => {
       ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(c.a.x, c.a.y); ctx.lineTo(c.b.x, c.b.y); ctx.stroke();
     }
-    for (const b of [anchor, ...chain, balloon]) {
+    for (const b of balls) {
       ctx.fillStyle = b.color; ctx.strokeStyle = '#0b0f1c'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(b.particle.x, b.particle.y, b.particle.radius, 0, Math.PI * 2);
       ctx.fill(); ctx.stroke();
@@ -64,6 +61,6 @@ mountDemo('.demo', ({ ctx, bounds, controls, setOutput, reset }) => {
     ctx.beginPath(); ctx.moveTo(0, floorY); ctx.lineTo(bounds.w, floorY); ctx.stroke();
 
     setOutput('lift', liftOn ? 'on' : 'off');
-    setOutput('top', `${(floorY - balloon.particle.y).toFixed(0)} px`);
+    setOutput('top', `${(floorY - upper.particle.y).toFixed(0)} px`);
   };
 });

@@ -95,3 +95,98 @@ test.describe('docs via file://', () => {
     });
   }
 });
+
+// -----------------------------------------------------------------------------
+// What each demo claims, checked through its own readouts.
+// -----------------------------------------------------------------------------
+test.describe('demo behaviour', () => {
+  const read = async (page, key) => Number.parseFloat(await page.locator(`output[data-key="${key}"]`).textContent());
+  const openDemo = async (page, name) => {
+    await page.goto(`/docs/pages/${name}.html`);
+    await page.waitForTimeout(150);
+  };
+
+  test('cloth: toggling shear acts on the live cloth', async ({ page }) => {
+    await openDemo(page, '04-cloth');
+    const withShear = await read(page, 'links');
+    await page.uncheck('input[data-key="shear"]');
+    await expect.poll(() => read(page, 'links')).toBeLessThan(withShear);
+    await page.check('input[data-key="shear"]');
+    await expect.poll(() => read(page, 'links')).toBe(withShear);
+  });
+
+  test('goo ball: the seed tower is built, and dropped balls follow K, R and the wall', async ({ page }) => {
+    await openDemo(page, '06-gooball');
+    expect(await read(page, 'strands')).toBe(6);
+    const canvas = page.locator('.demo canvas');
+    const { width, height } = await canvas.boundingBox();
+    const floor = height - 10;
+    const drop = (x, y) => canvas.click({ position: { x, y } });
+
+    await drop(width / 2 - 75, floor - 175); // beside the top of the tower
+    await expect.poll(() => read(page, 'strands')).toBe(8);
+    await drop(width / 2 + 130, floor - 130); // the wall is in between
+    await expect.poll(() => read(page, 'balls')).toBe(7);
+    expect(await read(page, 'strands')).toBe(8);
+    await page.click('button[data-key="reset"]');
+    await expect.poll(() => read(page, 'strands')).toBe(6);
+  });
+
+  test('balloon: the chain stands with lift and falls without it', async ({ page }) => {
+    await openDemo(page, '07-balloon');
+    await page.waitForTimeout(1000);
+    expect(await read(page, 'top')).toBeGreaterThan(110);
+    await page.uncheck('input[data-key="lift"]');
+    await expect.poll(() => read(page, 'top'), { timeout: 10_000 }).toBeLessThan(60);
+    await page.check('input[data-key="lift"]');
+    await expect.poll(() => read(page, 'top'), { timeout: 10_000 }).toBeGreaterThan(110);
+  });
+
+  // Regression: a reset was a zero-length timer that could expire before the
+  // next step saw it. Clicking from script, at random moments, lost every one.
+  test('Reset is never lost, however it is triggered', async ({ page }) => {
+    await openDemo(page, '06-gooball');
+    const canvas = page.locator('.demo canvas');
+    for (let i = 0; i < 8; i++) {
+      await canvas.click({ position: { x: 60, y: 60 } });
+      await expect.poll(() => read(page, 'balls')).toBe(6);
+      await page.evaluate((ms) => new Promise((done) => {
+        setTimeout(() => { document.querySelector('button[data-key="reset"]').click(); done(); }, ms);
+      }), i * 2);
+      await expect.poll(() => read(page, 'balls')).toBe(5);
+    }
+  });
+
+  // Regression: demos kept the size they started with, so narrowing the window
+  // left the tower standing below the bottom edge.
+  test('demos lay themselves out again when the window changes size', async ({ page }) => {
+    await openDemo(page, '05-tower');
+    await page.setViewportSize({ width: 700, height: 800 });
+    // The floor is a grey line 10 px above the bottom edge.
+    await expect.poll(() => page.evaluate(() => {
+      const c = document.querySelector('.demo canvas');
+      const dpr = c.width / c.clientWidth;
+      const [r, g, b] = c.getContext('2d').getImageData(5 * dpr, Math.round((c.clientHeight - 10) * dpr), 1, 1).data;
+      return [r, g, b];
+    })).toEqual([0x2a, 0x33, 0x47]);
+  });
+});
+
+test('every internal link on every docs page resolves', async ({ page, request }) => {
+  const broken = [];
+  const checked = new Set();
+  for (const [url] of PAGES) {
+    await page.goto(url);
+    const links = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.href));
+    for (const link of links) {
+      if (checked.has(link) || !link.startsWith(new URL(page.url()).origin)) continue;
+      checked.add(link);
+      const res = await request.get(link);
+      // Vite's preview answers unknown paths with index.html, so a missing
+      // source file shows up as HTML rather than as a 404.
+      const isHtml = (res.headers()['content-type'] ?? '').includes('html');
+      if (!res.ok() || (link.endsWith('.js') && isHtml)) broken.push(`${url} → ${link}`);
+    }
+  }
+  expect(broken).toEqual([]);
+});

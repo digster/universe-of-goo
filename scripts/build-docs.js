@@ -12,6 +12,7 @@
 // per-entry config is inline below; there is no separate config file.
 // -----------------------------------------------------------------------------
 
+import { cp } from 'node:fs/promises';
 import { build } from 'vite';
 import { resolve, relative } from 'node:path';
 import { viteSingleFile } from 'vite-plugin-singlefile';
@@ -56,6 +57,13 @@ for (const entry of entries) {
       rollupOptions: { input: entry },
     },
   });
+}
+
+// The prose links to the real source files (`../../src/physics/…`). Ship the two
+// folders it links into, so those links also work offline. Nothing loads them
+// as code; they are there to be read.
+for (const layer of ['physics', 'game']) {
+  await cp(resolve(repoRoot, 'src', layer), resolve(repoRoot, 'dist/src', layer), { recursive: true });
 }
 
 process.stdout.write('\n[docs-build] done.\n');

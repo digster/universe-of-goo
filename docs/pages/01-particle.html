@@ -72,9 +72,9 @@
       </p>
       <blockquote>
         <strong>Pinned particles</strong> set <code>invMass = 0</code>. The
-        integrator skips them and the constraint solver divides their
-        correction by zero weight, so they never move — no branching needed
-        downstream.
+        integrator skips them, and the constraint solver shares out its
+        correction by <code>invMass</code>, so a pinned particle's share is
+        zero. It never moves, with no special case needed downstream.
       </blockquote>
 
       <h2>Live demo</h2>
