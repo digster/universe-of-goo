@@ -39,6 +39,9 @@ const MAX_STEP_DOWN = 30;  // biggest drop, in px, a ground walker will step off
  */
 export function updateWalkers(balls, world, goal, dt, random = Math.random) {
   const route = goal?.entry ? distancesTo(goal.entry) : null;
+  // Gathered once per step, because every loose ball searches them.
+  const strands = world.constraints.filter(isClimbable);
+  const footholds = new Set(strands.flatMap(({ userData: { a, b } }) => [a, b]));
 
   for (const ball of balls) {
     if (!isLooseWalker(ball) || ball.held) { ball.walk = null; continue; }
@@ -51,9 +54,9 @@ export function updateWalkers(balls, world, goal, dt, random = Math.random) {
     // `walk` hands the ball back to physics, so it simply falls.
     if (ball.walk && !ball.walk.to.strands.includes(ball.walk.strand)) ball.walk = null;
 
-    if (!ball.walk) grabNearbyStrand(ball, balls);
+    if (!ball.walk) grabNearbyStrand(ball, strands);
     if (ball.walk) climb(ball, goal, route, dt, random);
-    else walkOnGround(ball, balls, world, dt);
+    else walkOnGround(ball, footholds, world, dt);
   }
 }
 
@@ -122,21 +125,22 @@ function nextStrand(here, cameBy, route, random) {
   return onward[Math.floor(random() * onward.length)];
 }
 
-function grabNearbyStrand(ball, balls) {
+function grabNearbyStrand(ball, strands) {
   const p = ball.particle;
   let bestD2 = GRAB_DISTANCE * GRAB_DISTANCE;
-  for (const anchor of balls) {
-    for (const strand of anchor.strands) {
-      // Each strand is listed on both of its balls; look at it once.
-      if (strand.userData.a !== anchor || !isClimbable(strand)) continue;
-      const near = closestPointOnSegment(p, strand.a, strand.b);
-      const dx = p.x - near.x;
-      const dy = p.y - near.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= bestD2) continue;
-      bestD2 = d2;
-      ball.walk = { kind: 'strand', strand, to: strand.userData.b, t: near.t, offX: dx, offY: dy };
-    }
+  for (const strand of strands) {
+    const { a, b } = strand;
+    // Most strands are nowhere near. Comparing against the box around each one
+    // rules those out without the projection below.
+    if (p.x < Math.min(a.x, b.x) - GRAB_DISTANCE || p.x > Math.max(a.x, b.x) + GRAB_DISTANCE
+      || p.y < Math.min(a.y, b.y) - GRAB_DISTANCE || p.y > Math.max(a.y, b.y) + GRAB_DISTANCE) continue;
+    const near = closestPointOnSegment(p, a, b);
+    const dx = p.x - near.x;
+    const dy = p.y - near.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= bestD2) continue;
+    bestD2 = d2;
+    ball.walk = { kind: 'strand', strand, to: strand.userData.b, t: near.t, offX: dx, offY: dy };
   }
 }
 
@@ -170,14 +174,13 @@ const strandLength = ({ a, b }) => Math.hypot(b.x - a.x, b.y - a.y);
 // --- ground -----------------------------------------------------------------
 
 /** Head for the structure if standing on something, stopping at ledges. */
-function walkOnGround(ball, balls, world, dt) {
+function walkOnGround(ball, footholds, world, dt) {
   const p = ball.particle;
   if (groundBelow(p, p.x, world, 2) === null) return; // in the air: just fall
 
   let dx = Infinity;
-  for (const b of balls) {
-    if (!b.strands.some(isClimbable)) continue;
-    if (Math.abs(b.particle.x - p.x) < Math.abs(dx)) dx = b.particle.x - p.x;
+  for (const { particle } of footholds) {
+    if (Math.abs(particle.x - p.x) < Math.abs(dx)) dx = particle.x - p.x;
   }
   if (!Number.isFinite(dx) || Math.abs(dx) < 4) return;
 
