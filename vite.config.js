@@ -20,8 +20,8 @@ import { resolve } from 'node:path';
 // `npm run dev` ES modules still require Vite to serve them over HTTP
 // because the browser refuses to fetch `import` URLs over `file://`.
 //
-// `npm run build` runs this config first, then vite.docs.config.js, both
-// writing into dist/. The docs config uses `emptyOutDir: false` so the
+// `npm run build` runs this config first, then scripts/build-docs.js, both
+// writing into dist/. The docs pass uses `emptyOutDir: false` so the
 // game/sandbox output from this pass survives.
 // -----------------------------------------------------------------------------
 
@@ -35,8 +35,8 @@ export default defineConfig({
     target: 'es2020',
     rollupOptions: {
       input: {
-        game: resolve(__dirname, 'index.html'),
-        sandbox: resolve(__dirname, 'sandbox.html'),
+        game: resolve(import.meta.dirname, 'index.html'),
+        sandbox: resolve(import.meta.dirname, 'sandbox.html'),
       },
     },
   },
