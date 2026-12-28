@@ -11,9 +11,9 @@
 //      don't frictionlessly slide forever (friction coefficient).
 //
 // That overlap test only sees where a particle IS. One moving further than its
-// own diameter per step can jump clean over a segment, so `sweepSegment` first
-// checks the path it took to get there ("tunnelling" is the usual name for the
-// bug this prevents).
+// radius per step can end up with its center past the segment, and would then be
+// pushed out on the wrong side. So `sweepSegment` first checks the path it took
+// to get there ("tunnelling" is the usual name for the bug this prevents).
 //
 // Pinned particles (invMass = 0) are skipped — they shouldn't move in
 // response to collisions.

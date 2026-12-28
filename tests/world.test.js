@@ -7,8 +7,9 @@ const DT = 1 / 60;
 const run = (w, steps) => { for (let i = 0; i < steps; i++) w.step(DT); };
 
 describe('World — swept collision', () => {
-  // A particle moving further than its own diameter in one step can start on
-  // one side of a segment and end on the other without ever overlapping it.
+  // A particle moving further than its radius in one step can end up with its
+  // center past the segment, where a plain overlap test pushes it out the
+  // wrong way.
   for (const speed of [600, 1200, 1800, 2400, 6000]) {
     it(`a ball thrown down at ${speed} px/s lands on the floor instead of passing through`, () => {
       const w = new World();
