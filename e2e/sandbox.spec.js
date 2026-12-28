@@ -3,6 +3,7 @@
 // canvas click, and clearing. Assertions read the HUD chips so they reflect
 // *observable* state a user would see — not private module fields.
 import { test, expect } from '@playwright/test';
+import { dragTo } from './helpers.js';
 
 test.describe('sandbox', () => {
   test('toolbar buttons wire to actions', async ({ page }) => {
@@ -43,5 +44,43 @@ test.describe('sandbox', () => {
     // Clear should zero out both counts.
     await page.click('button[data-action="clear"]');
     await expect(page.locator('#hud-count')).toContainText(/0\s*balls\s*\/\s*0\s*strands/i);
+  });
+});
+
+test.describe('sandbox editing', () => {
+  const ballCount = (page) => page.evaluate(() => window.goo.controller.balls.length);
+
+  test('Ctrl+C does not clear the scene, but C does', async ({ page }) => {
+    await page.goto('/sandbox.html');
+    const before = await ballCount(page);
+    await page.keyboard.press('Control+c');
+    expect(await ballCount(page)).toBe(before);
+    await page.keyboard.press('c');
+    expect(await ballCount(page)).toBe(0);
+  });
+
+  test('save, clear and restore brings the scene back', async ({ page }) => {
+    await page.goto('/sandbox.html');
+    const before = await ballCount(page);
+    await page.click('button[data-action="save"]');
+    await page.click('button[data-action="clear"]');
+    await page.reload();
+    await page.click('button[data-action="clear"]');
+    await page.click('button[data-action="reset"]');
+    expect(await ballCount(page)).toBe(before);
+  });
+
+  test('clearing while holding a ball lets go of it', async ({ page }) => {
+    await page.goto('/sandbox.html');
+    await page.evaluate(() => { window.goo.controller.paused = true; });
+    const at = await page.evaluate(() => {
+      const { x, y } = window.goo.controller.balls.find((b) => !b.pinned).particle;
+      return { x, y };
+    });
+    await dragTo(page, at, { x: 900, y: 200 });
+    await page.keyboard.press('c');
+    await page.mouse.up();
+    expect(await page.evaluate(() => window.goo.heldBall)).toBe(null);
+    expect(await page.evaluate(() => window.goo.controller.world.constraints.length)).toBe(0);
   });
 });
