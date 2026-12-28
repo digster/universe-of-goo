@@ -15,3 +15,7 @@
 
 - The embedded examples in the docs are not working (file:// CORS errors even after `npm run build`).
 - In the two particles spring demo in docs, the object is falling outside the bounds.
+
+## 2026-12-28
+
+- Do an in-depth analysis for any improvements.
