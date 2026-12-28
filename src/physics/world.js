@@ -18,7 +18,7 @@
 
 import { verletStep } from './integrator.js';
 import { solveConstraint } from './constraint.js';
-import { resolveSegment } from './collision.js';
+import { resolveSegment, sweepSegment } from './collision.js';
 
 export class World {
   constructor(opts = {}) {
@@ -62,7 +62,10 @@ export class World {
 
     // --- 1. integrate ---
     for (let i = 0; i < this.particles.length; i++) {
-      verletStep(this.particles[i], dt, gx, gy, this.damping);
+      const p = this.particles[i];
+      p.startX = p.x; // remembered for the swept collision test below
+      p.startY = p.y;
+      verletStep(p, dt, gx, gy, this.damping);
     }
 
     // --- 2. relax constraints + resolve collisions, N passes ---
@@ -78,21 +81,24 @@ export class World {
       for (let i = 0; i < ps.length; i++) {
         const p = ps[i];
         for (let j = 0; j < segs.length; j++) {
+          sweepSegment(p, segs[j], this.friction);
           resolveSegment(p, segs[j], this.friction);
         }
-        // Also clamp to the world's axis-aligned bounds. This is more of a
-        // safety net than a feature, but it prevents runaway balloons from
-        // flying off into undefined territory.
+        // Also clamp to the world's axis-aligned bounds, ceiling included.
+        // This is more of a safety net than a feature, but it keeps runaway
+        // balloons on screen where the player can still reach them.
         if (p.x < p.radius) { p.x = p.radius; p.oldX = p.x; }
         else if (p.x > this.bounds.w - p.radius) { p.x = this.bounds.w - p.radius; p.oldX = p.x; }
-        if (p.y > this.bounds.h - p.radius) { p.y = this.bounds.h - p.radius; p.oldY = p.y; }
+        if (p.y < p.radius) { p.y = p.radius; p.oldY = p.y; }
+        else if (p.y > this.bounds.h - p.radius) { p.y = this.bounds.h - p.radius; p.oldY = p.y; }
       }
     }
 
     // --- 3. prune broken constraints ---
-    // Done once per step (not per iteration) so a constraint that went
-    // transiently over-stretched during one relaxation pass still has a
-    // chance to relax back within the same step.
+    // Done once per step (not per iteration) because deleting mid-pass would
+    // shift indices and skip neighbours. Breaking itself is immediate: a
+    // constraint that overstretches on ANY pass is flagged then and there, and
+    // a later pass that would have relaxed it does not bring it back.
     if (this.constraints.some((c) => c.broken)) {
       this.constraints = this.constraints.filter((c) => !c.broken);
     }
