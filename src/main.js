@@ -65,6 +65,7 @@ async function loadLevel(index) {
   scene = next;
   $('hud-level').textContent = scene.name;
   hideOverlay();
+  setNotice(null);
   setState(gs, 'playing');
 }
 
@@ -90,6 +91,16 @@ function hideOverlay() {
 }
 
 $('overlay-next').addEventListener('click', () => overlayAction?.());
+
+// Touch devices have no R key, so restarting needs a button too.
+$('hud-restart').addEventListener('click', restart);
+
+/** Non-blocking warning along the top of the stage; pass null to clear it. */
+function setNotice(message) {
+  if (($('notice').textContent || null) === message) return; // called every step
+  $('notice').textContent = message ?? '';
+  $('notice').hidden = !message;
+}
 
 // --- keyboard ---------------------------------------------------------------
 window.addEventListener('keydown', (e) => {
@@ -143,15 +154,20 @@ function step(dt) {
   pruneBrokenStrands(balls);
   tickGoal(goal, balls, world);
 
-  switch (levelOutcome(goal, balls)) {
-    case 'won': endLevel('won'); return false;
-    case 'lost': endLevel('lost'); return false;
-    default: return true;
+  const outcome = levelOutcome(goal, balls);
+  if (outcome === 'won' || outcome === 'lost') {
+    endLevel(outcome);
+    return false;
   }
+  setNotice(outcome === 'short'
+    ? 'Too few loose balls left to finish. Pull one off the structure, or restart.'
+    : null);
+  return true;
 }
 
 function endLevel(result) {
   drag.cancel();
+  setNotice(null);
   setState(gs, result);
   if (result === 'lost') {
     showOverlay({
