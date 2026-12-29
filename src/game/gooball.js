@@ -6,9 +6,9 @@
 // who it's gazing at) lives here. `userData` on the particle points back at
 // the ball so renderer and game code can cross-reference without a map.
 //
-// Per-frame behaviour (balloon lift, gaze) is applied by calling
-// `applyPreStepBehaviour(ball, world)` each tick BEFORE `world.step()`, so
-// forces accumulate into `particle.fx/fy` and get consumed by the integrator.
+// Per-frame behaviour (balloon lift, gaze) is applied by `stepScene` calling
+// `applyPreStepBehaviour(ball, world)` BEFORE `world.step()`, so forces
+// accumulate into `particle.fx/fy` and get consumed by the integrator.
 // -----------------------------------------------------------------------------
 
 import { makeParticle, applyForce } from '../physics/particle.js';
@@ -39,6 +39,8 @@ export function makeGooBall(typeName, x, y, opts = {}) {
     color: type.color,
     attached: opts.attached ?? pinned,  // pinned balls are always "attached" as anchors
     pinned,
+    held: false,          // currently carried by the player (see ballDrag.js)
+    walk: null,           // what a loose walker is doing (see walkers.js)
     particle,
     strands: [],          // constraints currently connecting this ball
     gazeX: 0,
@@ -60,13 +62,13 @@ export function applyPreStepBehaviour(ball, world, cursor = null) {
   const type = getType(ball.type);
   const p = ball.particle;
 
-  // Balloon lift — opposite direction of gravity, scaled by attachment.
-  if (type.liftStrength > 0) {
+  // Balloon lift — opposite direction of gravity. Lift is buoyancy, so with
+  // gravity switched off (sandbox) there is nothing to push against.
+  const lift = ball.attached ? type.liftStrength : type.looseLift;
+  if (lift > 0 && world.gravityEnabled) {
     const g = world.gravity;
     const glen = Math.hypot(g.x, g.y) || 1;
-    const scale = ball.attached ? 1 : 0.5;
-    applyForce(p, -g.x / glen * type.liftStrength * scale,
-                 -g.y / glen * type.liftStrength * scale);
+    applyForce(p, (-g.x / glen) * lift, (-g.y / glen) * lift);
   }
 
   // Gaze — look toward cursor if close, else toward the ball's implicit

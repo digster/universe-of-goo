@@ -20,6 +20,8 @@
  * @property {number} y          Current y position.
  * @property {number} oldX       Previous step's x — encodes velocity.
  * @property {number} oldY       Previous step's y.
+ * @property {number} startX     Position when the current step began; lets collision see the path taken.
+ * @property {number} startY
  * @property {number} fx         Accumulated force x for the current step.
  * @property {number} fy         Accumulated force y for the current step.
  * @property {number} invMass    1/mass. 0 = immovable (pinned / fixed).
@@ -43,6 +45,7 @@ export function makeParticle(x, y, opts = {}) {
   return {
     x, y,
     oldX: x, oldY: y, // starting at rest
+    startX: x, startY: y,
     fx: 0, fy: 0,
     invMass: pinned ? 0 : 1 / mass,
     radius,

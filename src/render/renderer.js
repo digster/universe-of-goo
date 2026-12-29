@@ -19,11 +19,24 @@ import { stressRatio } from '../physics/constraint.js';
 import { drawDebug } from './debugOverlay.js';
 
 export class Renderer {
+  /**
+   * The canvas' initial width/height attributes define the logical scene size
+   * (1280×720). All drawing uses those units. The backing store is resized to
+   * match the real pixels on screen, so the scene stays sharp on large and
+   * high-density displays; only the transform set in draw() knows about it.
+   */
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.bounds = { w: canvas.width, h: canvas.height };
     this.debug = false;
+
+    this._cssWidth = canvas.clientWidth;
+    this._dpr = 0; // forces a resize on the first draw
+    new ResizeObserver(() => {
+      this._cssWidth = canvas.clientWidth;
+      this._resize();
+    }).observe(canvas);
 
     // --- FPS tracker ---
     this._frames = 0;
@@ -33,12 +46,24 @@ export class Renderer {
 
   toggleDebug() { this.debug = !this.debug; }
 
+  _resize() {
+    this._dpr = window.devicePixelRatio || 1;
+    // Beyond 2 device pixels per CSS pixel the difference is invisible but the
+    // fill cost keeps growing, so stop there.
+    const width = Math.max(1, Math.round(this._cssWidth * Math.min(2, this._dpr)));
+    const height = Math.max(1, Math.round(width * (this.bounds.h / this.bounds.w)));
+    // Assigning width or height clears the canvas, so only do it on a change.
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    this.canvas.width = width;
+    this.canvas.height = height;
+  }
+
   /**
    * Draw one frame.
    *
    * @param {import('../physics/world.js').World} world
    * @param {Object} scene
-   * @param {Object} [scene.goal]            Goal pipe {x, y, radius, required, count}
+   * @param {Object} [scene.goal]            Goal pipe (see the typedef in game/goal.js)
    * @param {Array}  [scene.drags]           Active drag indicators [{from:{x,y}, to:{x,y}, attachable:bool, preview?:bool}]
    *                                          When `preview` is true the entry is rendered as a faded goo-yellow dashed
    *                                          line representing a strand that would form on release.
@@ -48,6 +73,10 @@ export class Renderer {
    */
   draw(world, scene = {}) {
     const ctx = this.ctx;
+    // Dragging the window to another monitor changes the pixel ratio without
+    // changing the CSS size, which ResizeObserver does not report.
+    if (window.devicePixelRatio !== this._dpr) this._resize();
+    ctx.setTransform(this.canvas.width / this.bounds.w, 0, 0, this.canvas.height / this.bounds.h, 0, 0);
     clear(ctx, this.bounds, '#07090f');
 
     // --- 1. background gradient grid for depth cue ---
@@ -71,13 +100,18 @@ export class Renderer {
     // --- 3. goal pipe ---
     if (scene.goal) {
       const g = scene.goal;
-      // outer ring
-      circle(ctx, g.x, g.y, g.radius + 10, null, 'rgba(125,211,252,0.28)', 2);
-      // suction ring
-      circle(ctx, g.x, g.y, g.radius, 'rgba(125,211,252,0.15)', '#7dd3fc', 2);
-      // animated inner glow
-      const pulse = 0.6 + 0.4 * Math.sin(performance.now() * 0.003);
-      circle(ctx, g.x, g.y, g.radius * 0.55 * pulse, 'rgba(125,211,252,0.45)', null);
+      const open = Boolean(g.entry);
+      // Outer ring = how close the structure must get. Dashed while the pipe is
+      // shut, solid once something has reached it.
+      ctx.save();
+      if (!open) ctx.setLineDash([8, 8]);
+      circle(ctx, g.x, g.y, g.reach, null, open ? 'rgba(134,239,172,0.7)' : 'rgba(125,211,252,0.3)', 2);
+      ctx.restore();
+      if (open) line(ctx, g.entry.particle, g, 'rgba(134,239,172,0.35)', 6);
+      circle(ctx, g.x, g.y, g.radius, open ? 'rgba(134,239,172,0.2)' : 'rgba(125,211,252,0.12)', open ? '#86efac' : '#7dd3fc', 2);
+      // The inner glow only pulses while the pipe is pulling.
+      const pulse = open ? 0.6 + 0.4 * Math.sin(performance.now() * 0.006) : 0.35;
+      circle(ctx, g.x, g.y, g.radius * 0.55 * pulse, open ? 'rgba(134,239,172,0.5)' : 'rgba(125,211,252,0.35)', null);
       if (typeof g.count === 'number' && typeof g.required === 'number') {
         text(ctx, `${g.count} / ${g.required}`, g.x, g.y + g.radius + 18,
           { color: '#e8ecf4', size: 14, align: 'center' });

@@ -8,17 +8,16 @@
 // fully self-contained HTML file under `dist/docs/...` with all JS and CSS
 // inlined, suitable for opening via file:// from a built tree.
 //
-// Invoked from package.json `build` script after the main vite build. See
-// vite.docs.config.js for the shared per-entry config.
+// Invoked from package.json `build` script after the main vite build. The
+// per-entry config is inline below; there is no separate config file.
 // -----------------------------------------------------------------------------
 
+import { cp } from 'node:fs/promises';
 import { build } from 'vite';
-import { resolve, relative, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve, relative } from 'node:path';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(__dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '..');
 const docsDir = resolve(repoRoot, 'docs');
 
 // Each entry: the source HTML path relative to repoRoot.
@@ -58,6 +57,13 @@ for (const entry of entries) {
       rollupOptions: { input: entry },
     },
   });
+}
+
+// The prose links to the real source files (`../../src/physics/…`). Ship the two
+// folders it links into, so those links also work offline. Nothing loads them
+// as code; they are there to be read.
+for (const layer of ['physics', 'game']) {
+  await cp(resolve(repoRoot, 'src', layer), resolve(repoRoot, 'dist/src', layer), { recursive: true });
 }
 
 process.stdout.write('\n[docs-build] done.\n');

@@ -43,9 +43,8 @@
         own contribution. For the balloon:
       </p>
       <pre class="math">// src/game/gooball.js
-if type === 'balloon':
-    scale = attached ? 1 : 0.5        // floats up faster when loaded
-    particle.fy -= liftStrength · scale</pre>
+lift = attached ? type.liftStrength : type.looseLift   // 0 for other types
+particle.fy -= lift</pre>
       <p>
         The Verlet integrator then folds <code>(fx, fy)</code> into the
         acceleration along with global gravity:
@@ -60,21 +59,29 @@ ay = gy + fy · invMass
         wind, magnets, fans, conveyor belts.
       </p>
 
-      <h2>Why the "attached" multiplier?</h2>
+      <h2>How much can one balloon lift?</h2>
       <p>
-        A balloon that's already floating away from its tower contributes
-        nothing to lifting the structure — so we don't need to pay the full
-        force. Halving the lift when detached makes the scene feel right:
-        free balloons drift up gently; attached ones do the work.
+        Lift only helps once it beats the balloon's own weight. A force
+        <code>f</code> on mass <code>m</code> accelerates it by
+        <code>f / m</code>, so what counts is <code>f</code> against
+        <code>m · g</code>:
+      </p>
+      <pre class="math">balloon weight  = 0.6 · 900 = 540
+lift, attached  = 1800     →  1260 to spare
+one basic ball  = 1.0 · 900 = 900   ✓ one balloon carries it
+two basic balls = 1800              ✗ needs a second balloon</pre>
+      <p>
+        A loose balloon gets a much smaller <code>looseLift</code> of 630, just
+        above its weight. It drifts up gently to the ceiling, where you can pick
+        it up again, instead of shooting off the screen.
       </p>
 
       <h2>Live demo</h2>
       <p>
-        The chain is anchored to the floor and rises up to a single balloon
-        ball on top. Toggle <em>lift</em> off to watch gravity pull the
-        chain down onto the floor; toggle back on to see the whole chain
-        swing upward. The readout shows the balloon's height above the
-        floor.
+        Two basic balls are anchored to the floor and held up by two balloons,
+        with the game's own gravity and lift. Toggle <em>lift</em> off to watch
+        the chain topple; toggle it back on to see it swing upright. The readout
+        shows the height of the upper basic ball above the floor.
       </p>
 
       <div class="demo">
@@ -88,7 +95,7 @@ ay = gy + fy · invMass
             <span></span>
             <output data-key="lift">on</output>
           </label>
-          <label>Balloon height
+          <label>Chain height
             <span></span>
             <output data-key="top">0 px</output>
           </label>
@@ -100,9 +107,9 @@ ay = gy + fy · invMass
       </div>
 
       <blockquote>
-        In the game, levels 03-balloon-lift is built around this mechanic:
-        attach enough balloons to your goo tower and it <em>literally</em>
-        floats the structure across a chasm.
+        The game's third level, <em>Balloon Lift</em>, is built around this. It
+        does not give you enough balls for a tower of triangles, so the way up is
+        a single-file chain with a balloon holding up each link.
       </blockquote>
 
       <h2>Where to go from here</h2>

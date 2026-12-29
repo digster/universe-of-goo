@@ -45,14 +45,15 @@
   pinned,             // true for `fixed` anchors (invMass = 0)
   particle,           // the underlying Verlet particle
   strands,            // constraints this ball participates in
+  walk,               // what a loose ball is doing: climbing, entering the pipe…
   gazeX, gazeY,       // where the eyes look (towards cursor / motion)
 }</pre>
       <p>
         Each goo <em>type</em> picks a colour, a max strand count, and per-
-        step behaviour. The four shipped types are <code>basic</code>,
-        <code>balloon</code> (lifts), <code>sticky</code> (high stiffness, 3
-        strands), and <code>fixed</code> (<code>invMass = 0</code>, never
-        moves).
+        step behaviour. The four shipped types are <code>basic</code>
+        (forms 2 strands), <code>sticky</code> (stiffer, forms 3),
+        <code>balloon</code> (lifts, forms 1, and nothing attaches to it), and
+        <code>fixed</code> (<code>invMass = 0</code>, never moves).
       </p>
 
       <h2>The strand-attachment rule</h2>
@@ -66,10 +67,7 @@
           Walk down the list; accept a candidate only if the straight-line
           segment to it doesn't pass through static geometry (line-of-sight).
         </li>
-        <li>
-          Skip candidates that have already hit their type's
-          <code>maxStrands</code> cap.
-        </li>
+        <li>Skip balloons, which never accept strands.</li>
         <li>Take the first <em>K</em> that pass — <em>K</em> is the new ball's own <code>maxStrands</code>.</li>
       </ol>
       <p>
@@ -83,17 +81,24 @@
       <pre class="math">candidates = balls.filter(b =&gt; b.attached &amp;&amp; dist(b, me) &lt; R)
             .sort(by distance)
             .filter(lineOfSight)
-            .filter(b =&gt; b.strandCount &lt; b.type.maxStrands)
+            .filter(b =&gt; b.type.acceptsStrands)
 attach to first K of candidates</pre>
+      <p>
+        <em>K</em> only limits the strands a ball forms when it is placed. Any
+        number of later balls may attach to it. That distinction decides whether
+        towers are possible at all: if incoming strands counted too, a
+        <code>basic</code> ball would be full the moment it was placed, and
+        nothing could ever be built on top of it.
+      </p>
 
       <h2>Live demo</h2>
       <p>
         A seed tower sits at the centre. <strong>Click</strong> anywhere on
         the canvas to drop a new <code>basic</code> ball. It'll form up to
         <em>K</em> strands (your slider) with attached balls inside radius
-        <em>R</em>, respecting line-of-sight. Drop balls through the gap in
-        the tower to watch the line-of-sight check reject candidates on the
-        far side.
+        <em>R</em>, respecting line-of-sight. Drop one just to the right of the
+        wall to watch the line-of-sight check reject the tower behind it. Drop
+        one far away and it walks over and climbs on.
       </p>
 
       <div class="demo">
@@ -128,6 +133,25 @@ attach to first K of candidates</pre>
         becomes tightly triangulated. The game ships with
         <code>basic.maxStrands = 2</code> as the balance point.
       </blockquote>
+
+      <h2>From loose ball to the pipe</h2>
+      <p>
+        A ball that is not part of the structure is a <em>walker</em>. On the
+        ground it heads for the nearest strand and grabs on. From there
+        <a href="../../src/game/walkers.js"><code>src/game/walkers.js</code></a>
+        moves it along the strand directly instead of through the physics, so a
+        crowd of climbers cannot tangle or overload the solver:
+      </p>
+      <pre class="math">t += speed · dt / strandLength
+position = from + (to - from) · t
+if t ≥ 1: choose the next strand at this ball</pre>
+      <p>
+        With nowhere to go, it picks the next strand at random. Once any part of
+        the structure comes within the pipe's reach, the pipe opens and every
+        climber takes the shortest route to it instead, found with Dijkstra's
+        algorithm over strand lengths. If the strand under a climber snaps, it is
+        handed back to physics and falls.
+      </p>
 
       <nav class="pager">
         <a href="./05-tower.html">

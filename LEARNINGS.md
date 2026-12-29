@@ -33,7 +33,36 @@ y-down before writing the assertion. See
 - 8 iters: solid rope, good for goo strands.
 - 12+ iters: near-stiff-rod.
 The sandbox's `+` / `−` keys retune this live so players can feel the
-trade-off. The game ships at 8.
+trade-off. The levels ship at 8 to 10.
+
+### Overlap tests miss fast balls
+`resolveSegment` only sees where a particle ended up. Once a ball moves more than
+its radius in one step (14 px, or 840 px/s) its centre can land past the segment,
+and it is then pushed out on the wrong side. `sweepSegment` compares with `startX/startY`, the position when
+the step began. Don't use `oldX/oldY` for that: friction rewrites them mid-step.
+
+### Strands live in three places
+`world.constraints`, and the `strands` list of both balls. Only `strands.js`
+should change them. The sandbox once had its own clean-up that forgot to reset
+`attached`, and its balls could never be re-attached.
+
+## UI
+
+### One listener per button
+"Restart" loaded the next level because `overlayNext.onclick = …` was added on top
+of an `addEventListener` handler, and both ran. The overlay now has one listener
+that calls the current `overlayAction`.
+
+### `width: 100%; height: 100%` on a canvas ignores `aspect-ratio`
+With both sizes set, `aspect-ratio` does nothing and the scene stretches; inside an
+auto-sized grid row the height resolves differently again and the floor ends up
+off screen. The canvas uses `min(100cqw, 100cqh * 16 / 9)` instead.
+
+### Check modifier keys in shortcut handlers
+Ctrl+C reports `key: 'c'`, which was the sandbox's "clear everything".
+
+### `pointercancel` reports position 0, 0
+Finish the gesture at the last position seen, or the ball jumps to the corner.
 
 ## Build / tooling
 
@@ -73,6 +102,13 @@ Doc pages have two `<h1>` elements: one in `.docs-sidebar`, one in
 always "Universe of Goo" — which fails a page-title assertion. Scope
 to `.docs-main h1` for content assertions.
 
+### Read state from `window.goo`, not from pixels
+The preview spec sampled the canvas for a colour the faded line never reaches
+(45 % opacity on near-black is about 105, 87, 36), along a strand that was
+swaying. It failed 5 of 8 repeats and could not have caught a regression. Use
+`goo.scene` / `goo.controller` for state, keep pixel checks for "is it drawn",
+and stop the clock first. Run a new canvas spec with `--repeat-each 10`.
+
 ### Canvas pixel-check needs a dense sample stride
 A naive "non-blank pixel" check that samples every ~500th pixel misses
 small draw calls (single particles, short chains). Stride ~37 with a
@@ -89,12 +125,30 @@ test fails after touching the build config, try `npm run build` and
 
 ## Game design
 
-### Balloon lift scales with attached state
-Free balloons drift up at half-force; attached balloons apply full
-force. This keeps the game readable — a balloon you've placed on a
-tower is the one doing the heavy lifting, while strays aren't
-launching themselves at terminal velocity. Don't "normalize" this by
-giving every balloon full lift: levels break.
+### Balloon lift has to be checked against gravity, not eyeballed
+Acceleration is `lift / mass`, so a balloon rises only if its lift beats
+`0.6 × 900 = 540`. The original 420 (and 210 when loose) meant balloons *sank*
+in every level, while the docs demo hid it by running at a ninth of the gravity.
+Attached lift is now 1800, which leaves 1260: enough for one basic ball, not two.
+`tests/gooball.test.js` pins that down. Demos should use the game's gravity.
+
+### `maxStrands` must count outgoing strands only
+It limits what a ball forms when it is *placed*. When it also counted strands
+later balls attached to it, a basic ball placed with 2 strands was already full.
+Each such ball used up two free slots and added none, so level 1 (two free
+slots) could grow by exactly one triangulated ball.
+
+### Levels need a proof, not a glance
+Three levels shipped that could not be won by building, and nobody noticed
+because dragging balls into the pipe worked. `tests/levels.test.js` plays each
+level through the real rules, checks that it stands by itself, and checks that
+known shortcuts stay closed.
+
+### Perfect symmetry hides instability
+A single-file chain dropped at exactly the anchor's x balances forever, so a test
+that places balls at round numbers can "prove" something no player could do.
+Level 3's first ball is 6 px off-centre for that reason, and the docs demos add
+jitter.
 
 ### `fixed` is a goo type, not a separate concept
 A fixed goo ball is just a ball with `pinned: true` (→ `invMass = 0`)

@@ -1,39 +1,25 @@
 // -----------------------------------------------------------------------------
 // Preview honesty tests — "what you see is what you get" for drag previews.
 // -----------------------------------------------------------------------------
-// The drag-preview feature in src/main.js calls `pickAttachmentCandidates`
-// with the SAME args that `attachFreeBall` (in src/game/strandRules.js) uses
-// internally — `radius: 160`, `maxCount: type.maxStrands`. These tests lock in
-// the invariant that the preview set equals the actual strand set produced on
-// release. If someone changes `attachFreeBall`'s params without updating the
-// main.js preview call, these tests fail.
+// BallDrag draws the preview from `attachmentTargets`, and `attachFreeBall`
+// builds strands from the same function. These tests pin down that the preview
+// set equals the strand set produced on release.
 //
 // Tests mirror the scenarios the player encounters:
 //   1. Inside radius → preview lists candidates, attachFreeBall builds strands
 //      to exactly those candidates.
 //   2. Outside radius → empty preview, no attachment.
 //   3. Line-of-sight blocked → empty preview, no attachment.
-//   4. Saturated neighbour → excluded from preview AND from attachment.
+//   4. Balloons → excluded from preview AND from attachment.
 // -----------------------------------------------------------------------------
 
 import { describe, it, expect } from 'vitest';
-import { pickAttachmentCandidates, attachFreeBall } from '../src/game/strandRules.js';
+import { attachmentTargets, attachFreeBall } from '../src/game/strandRules.js';
 import { makeGooBall } from '../src/game/gooball.js';
 import { warpTo } from '../src/physics/particle.js';
-import { getType } from '../src/game/gootypes.js';
 import { World } from '../src/physics/world.js';
 
-// Mirror of main.js's preview call — if this drifts from `attachFreeBall`,
-// tests here catch it by comparing resulting strand sets.
-function previewFor(freeBall, world, allBalls) {
-  const type = getType(freeBall.type);
-  return pickAttachmentCandidates(
-    freeBall.particle,
-    allBalls,
-    world.segments,
-    { maxCount: type.maxStrands, radius: 160 }
-  );
-}
+const previewFor = attachmentTargets;
 
 // Given a strand constraint whose userData links to `free` on one side, return
 // the ball on the other side. Used to extract the actual attachment targets.
@@ -102,22 +88,15 @@ describe('drag preview honesty', () => {
     expect(free.strands).toHaveLength(0);
   });
 
-  it('preview excludes candidates whose strand budget is saturated', () => {
-    const { world, balls, free, a } = makeScene();
-    // Saturate ball `a`: basic.maxStrands = 2. Push two dummy strand refs.
-    a.strands.push({}, {});
-    warpTo(free.particle, 230, 230);
+  it('preview leaves out balloons, and so does the attachment', () => {
+    const { world, balls, free } = makeScene();
+    const balloon = makeGooBall('balloon', 240, 250, { attached: true });
+    balls.push(balloon);
+    warpTo(free.particle, 230, 290); // the balloon is the nearest ball
 
-    const preview = previewFor(free, world, balls);
-    expect(preview).not.toContain(a);
-
-    const ok = attachFreeBall(free, world, balls);
-    if (ok) {
-      // If anything did attach, it cannot be `a`.
-      for (const s of free.strands) {
-        expect(otherEnd(s, free)).not.toBe(a);
-      }
-    }
+    expect(previewFor(free, world, balls)).not.toContain(balloon);
+    expect(attachFreeBall(free, world, balls)).toBe(true);
+    expect(free.strands.map((s) => otherEnd(s, free))).not.toContain(balloon);
   });
 
   it('preview order matches distance-ranked reality (nearest first)', () => {

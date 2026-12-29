@@ -6,7 +6,8 @@
 // The harness handles:
 //
 //   • sizing the canvas to its CSS box at devicePixelRatio for crispness
-//   • running a fixed-step RAF loop
+//   • running the same fixed-step loop as the game
+//   • rebuilding the demo when its canvas changes size
 //   • dispatching canvas pointer events to the demo
 //   • binding <input type="range"> / <button> controls to setup via the
 //     `controls` helper (auto-updates <output> elements)
@@ -15,7 +16,7 @@
 // can study it top-to-bottom alongside the prose explanation.
 // -----------------------------------------------------------------------------
 
-const DT = 1 / 60;
+import { createFixedStep } from '../../src/game/fixedStep.js';
 
 /**
  * @param {string} selector            e.g. '.demo' — the wrapper element.
@@ -45,7 +46,18 @@ export function mountDemo(selector, setup) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   resize();
-  new ResizeObserver(resize).observe(canvas);
+
+  // Demos lay themselves out from `bounds` once, at setup. If the canvas ends up
+  // a different size, floors and towers would be off screen, so set up again.
+  // The short delay avoids rebuilding on every frame of a window drag.
+  let rebuildTimer = 0;
+  new ResizeObserver(() => {
+    resize();
+    clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => {
+      if (canvas.clientWidth !== bounds.w || canvas.clientHeight !== bounds.h) boot();
+    }, 150);
+  }).observe(canvas);
 
   // --- controls -----------------------------------------------------------
   const controls = {};
@@ -54,11 +66,9 @@ export function mountDemo(selector, setup) {
     const key = input.dataset.key;
     if (input.tagName === 'BUTTON') {
       controls[key] = { pressed: false };
-      input.addEventListener('click', () => {
-        controls[key].pressed = true;
-        // Cleared next frame so demos see a single-tick pulse.
-        setTimeout(() => { controls[key].pressed = false; }, 0);
-      });
+      // Stays set until a step has seen it; the loop below clears it. A timer
+      // could clear it before the next step ran, and the click would be lost.
+      input.addEventListener('click', () => { controls[key].pressed = true; });
     } else if (input.type === 'checkbox') {
       controls[key] = { value: input.checked };
       input.addEventListener('input', () => { controls[key].value = input.checked; });
@@ -72,44 +82,41 @@ export function mountDemo(selector, setup) {
 
   // --- pointer ------------------------------------------------------------
   const listeners = { down: [], move: [], up: [] };
-  const toLocal = (e) => {
+  const emit = (name, e) => {
+    if (!e.isPrimary) return; // one finger at a time, like the game
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left),
-      y: (e.clientY - rect.top),
-      shift: e.shiftKey,
-    };
+    const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    for (const f of listeners[name]) f(at);
   };
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture?.(e.pointerId);
-    listeners.down.forEach((f) => f(toLocal(e)));
+    emit('down', e);
   });
-  window.addEventListener('pointermove', (e) => listeners.move.forEach((f) => f(toLocal(e))));
-  window.addEventListener('pointerup', (e) => listeners.up.forEach((f) => f(toLocal(e))));
-  const pointer = { on: (ev, cb) => listeners[ev]?.push(cb) };
+  window.addEventListener('pointermove', (e) => emit('move', e));
+  window.addEventListener('pointerup', (e) => emit('up', e));
+  window.addEventListener('pointercancel', (e) => emit('up', e));
+  const pointer = { on: (name, cb) => listeners[name].push(cb) };
 
   // --- setup --------------------------------------------------------------
-  // Demos call this to clear & rebuild state (e.g. when a "Reset" button is pressed).
+  // Runs once at the start, and again on Reset or after a resize.
   let step = null;
+  let bounds = null;
   function boot() {
-    const bounds = { w: canvas.clientWidth, h: canvas.clientHeight };
+    // The previous setup registered its own handlers, which still point at the
+    // world we are replacing.
+    for (const name of Object.keys(listeners)) listeners[name].length = 0;
+    bounds = { w: canvas.clientWidth, h: canvas.clientHeight };
     step = setup({ ctx, bounds, controls, setOutput, pointer, reset: boot });
   }
   boot();
 
   // --- RAF loop -----------------------------------------------------------
-  let last = performance.now();
-  let acc = 0;
+  const stepper = createFixedStep();
   requestAnimationFrame(function frame(now) {
-    const delta = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    acc += delta;
-    let n = 0;
-    while (acc >= DT && n < 5) {
-      step?.(DT, now);
-      acc -= DT;
-      n++;
-    }
+    stepper.advance(now, (dt) => {
+      step(dt, now);
+      for (const c of Object.values(controls)) if ('pressed' in c) c.pressed = false;
+    });
     requestAnimationFrame(frame);
   });
 }

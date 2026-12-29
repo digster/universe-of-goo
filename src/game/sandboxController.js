@@ -15,21 +15,23 @@
 //                       any more; sandbox mirrors game-mode auto-attach)
 //   clear()           → remove all balls and strands
 //   save() / restore()→ localStorage snapshot
-//   tick(cursor, dt)  → per-frame pre-step behaviour + physics step
+//   tick(cursor, dt)  → one step of the shared game simulation
 //
 // State is kept flat: the controller does not subclass anything, so the
 // sandbox boot file reads top-to-bottom.
 // -----------------------------------------------------------------------------
 
 import { World } from '../physics/world.js';
-import { makeGooBall, applyPreStepBehaviour } from './gooball.js';
-import { makeConstraint } from '../physics/constraint.js';
+import { makeGooBall } from './gooball.js';
 import { pin, unpin } from '../physics/particle.js';
 import { getType } from './gootypes.js';
 import { closestPointOnSegment } from '../physics/vec2.js';
+import { nearestBall } from './ballDrag.js';
+import { connectBalls, disconnectStrand, removeBall } from './strands.js';
+import { stepScene } from './simulation.js';
 
 const STORAGE_KEY = 'universe-of-goo.sandbox.v1';
-const GRAB_RADIUS = 24;
+export const GRAB_RADIUS = 24;
 
 export class SandboxController {
   constructor() {
@@ -58,12 +60,12 @@ export class SandboxController {
   // --- entity operations -------------------------------------------------
   // Spawn semantics mirror the game: `fixed` balls are anchors (attached =
   // true, pinned), so they're immediately valid attachment candidates.
-  // All other types spawn as free walkers (attached = false) — they fall
-  // and only attach when the player drags + releases them near other balls,
-  // exactly like dragging a free walker in game mode. We rely on the
+  // All other types spawn loose (attached = false): they fall, walk to the
+  // nearest structure and climb it, and only become part of it when the player
+  // drags and releases them near it, exactly as in game mode. We rely on the
   // `attached: opts.attached ?? pinned` default in makeGooBall().
-  spawn(typeName, x, y) {
-    const ball = makeGooBall(typeName, x, y);
+  spawn(typeName, x, y, opts) {
+    const ball = makeGooBall(typeName, x, y, opts);
     this.balls.push(ball);
     this.world.addParticle(ball.particle);
     return ball;
@@ -71,13 +73,7 @@ export class SandboxController {
 
   /** Find the ball whose particle is closest to (x, y) within GRAB_RADIUS. */
   pick(x, y) {
-    let best = null, bestD2 = GRAB_RADIUS * GRAB_RADIUS;
-    for (const b of this.balls) {
-      const dx = b.particle.x - x, dy = b.particle.y - y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestD2) { bestD2 = d2; best = b; }
-    }
-    return best;
+    return nearestBall(this.balls, x, y, GRAB_RADIUS);
   }
 
   /** Find the constraint whose line passes nearest (x, y), within pickR px. */
@@ -94,54 +90,25 @@ export class SandboxController {
 
   // Programmatic strand creation between two balls. Used by the seed scene
   // and by load() to restore snapshots — NOT exposed as a user gesture
-  // (sandbox no longer has shift-drag manual linking). Once linked, both
-  // balls are considered "attached" so they're valid candidates for further
-  // proximity-based attachment via strandRules.
+  // (sandbox no longer has shift-drag manual linking).
   linkBetween(a, b) {
     if (!a || !b || a === b) return null;
-    const typeA = getType(a.type);
-    const typeB = getType(b.type);
-    const c = makeConstraint(a.particle, b.particle, {
-      stiffness: Math.min(typeA.strandStiffness, typeB.strandStiffness),
-      maxStretch: Math.min(typeA.strandMaxStretch, typeB.strandMaxStretch),
-      userData: { kind: 'strand', a, b },
-    });
-    this.world.addConstraint(c);
-    a.strands.push(c);
-    b.strands.push(c);
-    a.attached = true;
-    b.attached = true;
-    return c;
+    return connectBalls(this.world, a, b);
   }
 
   /** Delete a ball (+ all its strands) or a strand near (x, y). */
   deleteAt(x, y) {
     const ball = this.pick(x, y);
     if (ball) {
-      this._removeBall(ball);
+      removeBall(this.world, this.balls, ball);
       return 'ball';
     }
-    const c = this.pickConstraint(x, y);
-    if (c) {
-      this.world.removeConstraint(c);
-      if (c.userData) {
-        c.userData.a.strands = c.userData.a.strands.filter((x) => x !== c);
-        c.userData.b.strands = c.userData.b.strands.filter((x) => x !== c);
-      }
+    const strand = this.pickConstraint(x, y);
+    if (strand) {
+      disconnectStrand(this.world, strand);
       return 'strand';
     }
     return null;
-  }
-
-  _removeBall(ball) {
-    const i = this.balls.indexOf(ball);
-    if (i >= 0) this.balls.splice(i, 1);
-    this.world.removeParticle(ball.particle);
-    // strands the ball participated in were already dropped by removeParticle;
-    // mirror on peer balls.
-    for (const peer of this.balls) {
-      peer.strands = peer.strands.filter((c) => this.world.constraints.includes(c));
-    }
   }
 
   togglePinAt(x, y) {
@@ -155,6 +122,9 @@ export class SandboxController {
       pin(ball.particle);
       ball.pinned = true;
     }
+    // A pinned ball is an anchor others can attach to; an unpinned one only
+    // counts as structure if something still holds it.
+    ball.attached = ball.pinned || ball.strands.length > 0;
     return ball;
   }
 
@@ -178,50 +148,74 @@ export class SandboxController {
         y: b.particle.y,
         pinned: b.pinned,
       })),
+      // Rest length is stored because a strand may be stretched or squashed at
+      // the moment of saving; recomputing it on load would freeze that in.
       strands: this.world.constraints
         .filter((c) => c.userData && ballIndex.has(c.userData.a) && ballIndex.has(c.userData.b))
-        .map((c) => [ballIndex.get(c.userData.a), ballIndex.get(c.userData.b)]),
+        .map((c) => [ballIndex.get(c.userData.a), ballIndex.get(c.userData.b), c.restLength]),
     };
   }
 
+  /**
+   * Replace the scene with a snapshot. Throws, leaving the current scene
+   * untouched, if the snapshot is damaged.
+   */
   load(snap) {
-    if (!snap) return;
+    validateSnapshot(snap);
     this.clear();
-    this.world.gravityEnabled = snap.gravityEnabled;
+    this.world.gravityEnabled = snap.gravityEnabled ?? true;
     this.world.iterations = snap.iterations ?? 8;
-    for (const b of snap.balls) {
-      const ball = this.spawn(b.type, b.x, b.y);
-      if (b.pinned) { pin(ball.particle); ball.pinned = true; }
-    }
-    for (const [ai, bi] of snap.strands) {
-      this.linkBetween(this.balls[ai], this.balls[bi]);
+    for (const b of snap.balls) this.spawn(b.type, b.x, b.y, { pinned: b.pinned });
+    for (const [ai, bi, restLength] of snap.strands) {
+      const strand = this.linkBetween(this.balls[ai], this.balls[bi]);
+      // Snapshots saved before rest lengths were recorded fall back to the
+      // current distance, which is what linkBetween already used.
+      if (restLength !== undefined) strand.restLength = restLength;
     }
   }
 
   save() {
     this.snapshot = this.serialize();
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot)); } catch {}
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot));
+    } catch (err) {
+      // Storage full or disabled. The in-memory copy still works until reload.
+      console.warn('sandbox: snapshot kept in memory only', err);
+    }
   }
 
+  /** @returns {boolean} true if a snapshot was restored. */
   restore() {
-    if (!this.snapshot) {
-      try { this.snapshot = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { this.snapshot = null; }
+    try {
+      this.snapshot ??= JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (!this.snapshot) return false;
+      this.load(this.snapshot);
+      return true;
+    } catch (err) {
+      console.warn('sandbox: ignoring a snapshot that cannot be restored', err);
+      this.snapshot = null;
+      return false;
     }
-    if (this.snapshot) this.load(this.snapshot);
   }
 
   // --- per-frame tick ----------------------------------------------------
   tick(cursor, dt) {
     if (this.paused) return;
-    for (const b of this.balls) applyPreStepBehaviour(b, this.world, cursor);
-    this.world.step(dt);
+    stepScene(this, dt, { cursor }); // the controller has the shape of a scene
+  }
+}
 
-    // Prune dead strands from ball bookkeeping.
-    const live = new Set(this.world.constraints);
-    for (const b of this.balls) {
-      if (b.strands.some((c) => !live.has(c))) {
-        b.strands = b.strands.filter((c) => live.has(c));
-      }
-    }
+/** Throws unless every ball and strand in `snap` can actually be rebuilt. */
+function validateSnapshot(snap) {
+  if (!Array.isArray(snap?.balls) || !Array.isArray(snap?.strands)) {
+    throw new Error('snapshot: balls and strands must be arrays');
+  }
+  for (const b of snap.balls) {
+    getType(b?.type); // throws on unknown types
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) throw new Error('snapshot: bad ball position');
+  }
+  for (const [a, b, restLength] of snap.strands) {
+    if (!snap.balls[a] || !snap.balls[b] || a === b) throw new Error('snapshot: bad strand');
+    if (restLength !== undefined && !(restLength > 0)) throw new Error('snapshot: bad rest length');
   }
 }

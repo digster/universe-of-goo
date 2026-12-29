@@ -68,13 +68,21 @@ describe('strandRules.pickAttachmentCandidates', () => {
     expect(picks).toHaveLength(0);
   });
 
-  it('respects maxStrands on candidates (saturated balls are skipped)', () => {
-    const balls = [mkAttached(100, 100, 'basic')];
-    // Saturate the candidate: basic has maxStrands=2; fake two dummy strand refs.
-    balls[0].strands.push({}, {});
-    const picks = pickAttachmentCandidates(
-      { x: 120, y: 100 }, balls, [], { maxCount: 2, radius: 200 }
-    );
+  // Counting incoming strands against `maxStrands` used to make every basic
+  // ball full as soon as it was placed, so nothing could be built on top of it.
+  it('a ball that already has strands still accepts more', () => {
+    const world = new World({ gravity: { x: 0, y: 0 } });
+    const balls = [mkAttached(100, 100)];
+    for (const [x, y] of [[200, 100], [100, 200], [0, 100], [100, 0]]) {
+      const b = makeGooBall('basic', x, y);
+      balls.push(b);
+      expect(attachFreeBall(b, world, balls)).toBe(true);
+    }
+    expect(balls[0].strands.length).toBeGreaterThan(2);
+  });
+
+  it('never attaches to a balloon', () => {
+    const picks = pickAttachmentCandidates({ x: 160, y: 100 }, [mkAttached(100, 100, 'balloon')], []);
     expect(picks).toHaveLength(0);
   });
 });

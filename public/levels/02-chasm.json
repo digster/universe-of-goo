@@ -5,25 +5,34 @@
   "bounds": { "w": 1280, "h": 720 },
   "iterations": 10,
   "static": [
-    { "type": "segment", "a": [0, 560],   "b": [420, 560] },
+    { "type": "segment", "a": [0, 560], "b": [420, 560] },
     { "type": "segment", "a": [420, 560], "b": [420, 720] },
-    { "type": "segment", "a": [860, 720], "b": [860, 560] },
-    { "type": "segment", "a": [860, 560], "b": [1280, 560] }
+    { "type": "segment", "a": [850, 720], "b": [850, 600] },
+    { "type": "segment", "a": [850, 600], "b": [910, 600] },
+    { "type": "segment", "a": [910, 600], "b": [910, 720] }
   ],
   "balls": [
-    { "type": "fixed",  "x": 380, "y": 540, "attached": true, "pinned": true },
-    { "type": "fixed",  "x": 900, "y": 540, "attached": true, "pinned": true },
-    { "type": "sticky", "x": 340, "y": 480, "attached": true },
-    { "type": "basic",  "x": 120, "y": 520 },
-    { "type": "basic",  "x": 160, "y": 520 },
-    { "type": "basic",  "x": 200, "y": 520 },
-    { "type": "basic",  "x": 240, "y": 520 },
-    { "type": "sticky", "x": 280, "y": 520 },
-    { "type": "basic",  "x": 80,  "y": 520 },
-    { "type": "basic",  "x": 40,  "y": 520 }
+    { "type": "fixed",   "x": 300, "y": 540 },
+    { "type": "fixed",   "x": 385, "y": 540 },
+    { "type": "basic",   "x": 340, "y": 455 },
+    { "type": "fixed",   "x": 880, "y": 580 },
+    { "type": "basic",   "x": 14, "y": 546 },
+    { "type": "basic",   "x": 31, "y": 546 },
+    { "type": "basic",   "x": 48, "y": 546 },
+    { "type": "basic",   "x": 65, "y": 546 },
+    { "type": "basic",   "x": 82, "y": 546 },
+    { "type": "basic",   "x": 99, "y": 546 },
+    { "type": "basic",   "x": 116, "y": 546 },
+    { "type": "basic",   "x": 133, "y": 546 },
+    { "type": "basic",   "x": 150, "y": 546 },
+    { "type": "basic",   "x": 167, "y": 546 },
+    { "type": "basic",   "x": 184, "y": 546 },
+    { "type": "basic",   "x": 201, "y": 546 },
+    { "type": "basic",   "x": 218, "y": 546 },
+    { "type": "basic",   "x": 235, "y": 546 },
+    { "type": "sticky",  "x": 262, "y": 546 },
+    { "type": "sticky",  "x": 279, "y": 546 }
   ],
-  "initialStrands": [
-    [0, 2]
-  ],
-  "goal": { "x": 1140, "y": 200, "radius": 40, "required": 4 }
+  "initialStrands": [[0, 2], [1, 2]],
+  "goal": { "x": 985, "y": 420, "radius": 40, "reach": 100, "required": 4 }
 }

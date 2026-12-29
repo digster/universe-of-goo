@@ -2,228 +2,193 @@
 // Game bootstrap.
 // -----------------------------------------------------------------------------
 // Responsibilities:
-//   1. Load `level-01` via `fetchLevel()` → `buildLevel()`.
-//   2. Wire up the Renderer, Pointer input, HUD DOM elements.
-//   3. Run a fixed-step game loop (requestAnimationFrame with an accumulator
-//      so physics is deterministic regardless of render rate).
-//   4. On pointer drag: temporarily pin a free ball to the cursor. On
-//      release: try to attach via `strandRules` — if successful, the ball
-//      becomes part of the structure.
-//   5. Each frame: tick goal, check win/lose transitions, re-render.
+//   1. Load a level via `fetchLevel()` → `buildLevel()`.
+//   2. Wire up the Renderer, Pointer input, HUD and overlay DOM elements.
+//   3. Run the fixed-step game loop.
+//   4. Hand pointer gestures to `BallDrag`, which carries and attaches balls.
+//   5. After each step, check for a win or a loss.
 // -----------------------------------------------------------------------------
 
 import { fetchLevel, buildLevel } from './game/level.js';
 import { Renderer } from './render/renderer.js';
 import { Pointer } from './input/pointer.js';
-import { applyPreStepBehaviour } from './game/gooball.js';
-import { attachFreeBall, pickAttachmentCandidates } from './game/strandRules.js';
-import { tickGoal, isWon } from './game/goal.js';
+import { levelOutcome } from './game/goal.js';
+import { stepScene } from './game/simulation.js';
 import { createGameState, setState } from './game/gameState.js';
-import { warpTo, pin, unpin } from './physics/particle.js';
-import { getType } from './game/gootypes.js';
+import { BallDrag, pickDraggable } from './game/ballDrag.js';
+import { createFixedStep } from './game/fixedStep.js';
 
 const LEVELS = ['01-first-tower', '02-chasm', '03-balloon-lift'];
-const DT = 1 / 60;
+const GRAB_RADIUS = 40;
 
-boot();
+const $ = (id) => document.getElementById(id);
 
-async function boot() {
-  const canvas = document.getElementById('stage');
-  const renderer = new Renderer(canvas);
-  const pointer = new Pointer(canvas);
-  const gs = createGameState();
+const renderer = new Renderer($('stage'));
+const pointer = new Pointer($('stage'), renderer.bounds);
+const stepper = createFixedStep();
+const drag = new BallDrag();
+const gs = createGameState();
 
-  const hud = {
-    level: document.getElementById('hud-level'),
-    count: document.getElementById('hud-count'),
-    fps: document.getElementById('hud-fps'),
-  };
-  const overlay = document.getElementById('overlay');
-  const overlayTitle = document.getElementById('overlay-title');
-  const overlayBody = document.getElementById('overlay-body');
-  const overlayNext = document.getElementById('overlay-next');
+let scene = null;
+let levelIndex = 0;
+let cursor = null;
 
-  let scene = null;
-  let levelIndex = 0;
-  let cursor = null;
+// --- level load / reset -----------------------------------------------------
+// Loads can overlap (mashing R, or R during a slow fetch). Each one takes a
+// ticket, and a load that is no longer the newest drops its result.
+let latestLoad = 0;
 
-  // --- drag state ----------------------------------------------------------
-  // When the player picks a free walker, we remember the original mass so we
-  // can restore it on release. While held, invMass is set to 0 and the
-  // particle is warped to follow the cursor each pointermove.
-  let dragging = null; // { ball, originalMass }
+async function loadLevel(index) {
+  const ticket = ++latestLoad;
+  drag.cancel(); // a held ball belongs to the scene we are about to discard
+  setState(gs, 'loading');
 
-  // --- level load / reset ---------------------------------------------------
-  async function loadLevel(idx) {
-    setState(gs, 'loading');
-    const name = LEVELS[idx];
-    const spec = await fetchLevel(name);
-    scene = buildLevel(spec);
-    hud.level.textContent = scene.name;
-    hud.count.textContent = `${scene.goal.count} / ${scene.goal.required}`;
-    overlay.hidden = true;
-    setState(gs, 'playing');
+  let next;
+  try {
+    next = buildLevel(await fetchLevel(LEVELS[index]));
+  } catch (err) {
+    if (ticket !== latestLoad) return;
+    console.error(`Could not load level "${LEVELS[index]}"`, err);
+    setState(gs, 'error', err.message);
+    showOverlay({
+      title: 'Could not load this level',
+      body: 'Check your connection, then try again.',
+      action: 'Try again',
+      onAction: () => loadLevel(index),
+    });
+    return;
   }
+  if (ticket !== latestLoad) return;
 
-  overlayNext.addEventListener('click', async () => {
-    levelIndex = (levelIndex + 1) % LEVELS.length;
-    await loadLevel(levelIndex);
-  });
-
-  window.addEventListener('keydown', async (e) => {
-    if (e.key === 'r' || e.key === 'R') await loadLevel(levelIndex);
-    if (e.key === 'd' || e.key === 'D') renderer.toggleDebug();
-  });
-
-  // --- input wiring --------------------------------------------------------
-  pointer.on('pickStart', ({ x, y }) => {
-    if (!scene || gs.state !== 'playing') return;
-    cursor = { x, y };
-    // Prefer unattached free walkers, but allow repositioning an attached
-    // ball only if it's NOT pinned (quality-of-life for stuck structures).
-    const hit = pickNearestBall(scene.balls, x, y, 40);
-    if (!hit) return;
-    if (hit.pinned) return;
-    dragging = { ball: hit };
-    const type = getType(hit.type);
-    // If it was attached, temporarily detach so the player can re-position.
-    // Keep strand references — release will re-evaluate attachment.
-    pin(hit.particle); // invMass=0 during drag
-    warpTo(hit.particle, x, y);
-  });
-
-  pointer.on('drag', ({ x, y }) => {
-    cursor = { x, y };
-    if (!dragging) return;
-    warpTo(dragging.ball.particle, x, y);
-  });
-
-  pointer.on('pickEnd', ({ x, y }) => {
-    if (!dragging || !scene) return;
-    const ball = dragging.ball;
-    const type = getType(ball.type);
-    unpin(ball.particle, type.mass);
-    warpTo(ball.particle, x, y);
-    dragging = null;
-
-    // If the ball already had strands, keep them (reposition). Otherwise try
-    // to attach by proximity rules.
-    if (ball.strands.length === 0) {
-      const attached = attachFreeBall(ball, scene.world, scene.balls);
-      ball.attached = attached;
-    } else {
-      ball.attached = true;
-    }
-  });
-
-  // --- main loop -----------------------------------------------------------
-  let last = performance.now();
-  let acc = 0;
-  requestAnimationFrame(function frame(now) {
-    const delta = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    if (scene && gs.state === 'playing') acc += delta;
-
-    // Fixed-step simulation — run as many physics steps as needed to catch
-    // up to real time, capped so a tab-hidden pause doesn't spiral-of-death.
-    let steps = 0;
-    while (acc >= DT && steps < 5) {
-      stepOnce();
-      acc -= DT;
-      steps++;
-    }
-
-    if (scene) {
-      // Build drag indicators. The first entry is the cursor-to-ball rubber
-      // band (existing behaviour). If the dragged ball is a free walker, we
-      // also preview the strands that would form on release — honest because
-      // we call the same `pickAttachmentCandidates` that `attachFreeBall` uses
-      // internally, with matching `radius: 160` and `maxCount = type.maxStrands`.
-      // CRITICAL: if `attachFreeBall`'s params in strandRules.js ever change,
-      // update the preview params here too. tests/preview.test.js guards this.
-      let drags = null;
-      if (dragging) {
-        drags = [{ from: cursor, to: dragging.ball.particle, attachable: true }];
-        if (dragging.ball.strands.length === 0) {
-          const type = getType(dragging.ball.type);
-          const candidates = pickAttachmentCandidates(
-            dragging.ball.particle,
-            scene.balls,
-            scene.world.segments,
-            { maxCount: type.maxStrands, radius: 160 }
-          );
-          for (const cand of candidates) {
-            drags.push({
-              from: dragging.ball.particle,
-              to: cand.particle,
-              attachable: true,
-              preview: true,
-            });
-          }
-        }
-      }
-      renderer.draw(scene.world, { goal: scene.goal, drags });
-      hud.fps.textContent = `${renderer.fps.toFixed(0)} fps`;
-      hud.count.textContent = `${scene.goal.count} / ${scene.goal.required}`;
-    }
-    requestAnimationFrame(frame);
-  });
-
-  function stepOnce() {
-    if (!scene) return;
-
-    // Per-ball pre-step behaviour (balloon lift, gaze).
-    for (const b of scene.balls) applyPreStepBehaviour(b, scene.world, cursor);
-
-    scene.world.step(DT);
-
-    // Goal + win/lose.
-    tickGoal(scene.goal, scene.balls, scene.world);
-
-    // Prune strand references on balls whose constraint was broken and
-    // removed upstream. (world.step prunes `world.constraints`; we need to
-    // mirror that on the ball side.)
-    const live = new Set(scene.world.constraints);
-    for (const b of scene.balls) {
-      if (b.strands.some((c) => !live.has(c))) {
-        b.strands = b.strands.filter((c) => live.has(c));
-        if (b.strands.length === 0 && !b.pinned) b.attached = false;
-      }
-    }
-
-    if (isWon(scene.goal)) {
-      setState(gs, 'won');
-      overlayTitle.textContent = 'Level complete';
-      overlayBody.textContent = `You delivered ${scene.goal.required} goo balls.`;
-      overlayNext.textContent = levelIndex + 1 < LEVELS.length ? 'Next level' : 'Replay';
-      overlay.hidden = false;
-    } else if (
-      scene.balls.filter((b) => !b.attached && !b.pinned).length === 0 &&
-      scene.goal.count < scene.goal.required
-    ) {
-      setState(gs, 'lost');
-      overlayTitle.textContent = 'No walkers left';
-      overlayBody.textContent = 'Press R to restart and try again.';
-      overlayNext.textContent = 'Restart';
-      overlay.hidden = false;
-      // Clicking "Restart" on the overlay should reload the same level.
-      overlayNext.onclick = () => loadLevel(levelIndex);
-    }
-  }
-
-  await loadLevel(0);
+  levelIndex = index;
+  scene = next;
+  $('hud-level').textContent = scene.name;
+  hideOverlay();
+  setNotice(null);
+  setState(gs, 'playing');
 }
 
-// --- helpers ---------------------------------------------------------------
+const restart = () => loadLevel(levelIndex);
 
-function pickNearestBall(balls, x, y, maxDist) {
-  let best = null;
-  let bestD2 = maxDist * maxDist;
-  for (const b of balls) {
-    const dx = b.particle.x - x;
-    const dy = b.particle.y - y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < bestD2) { bestD2 = d2; best = b; }
-  }
-  return best;
+// --- overlay ----------------------------------------------------------------
+// One button, one listener. Each overlay says what its button does, so an
+// action from an earlier overlay can never fire alongside the current one.
+let overlayAction = null;
+
+function showOverlay({ title, body, action, onAction }) {
+  $('overlay-title').textContent = title;
+  $('overlay-body').textContent = body;
+  $('overlay-next').textContent = action;
+  overlayAction = onAction;
+  $('overlay').hidden = false;
+  $('overlay-next').focus();
 }
+
+function hideOverlay() {
+  overlayAction = null;
+  $('overlay').hidden = true;
+}
+
+$('overlay-next').addEventListener('click', () => overlayAction?.());
+
+// Touch devices have no R key, so restarting needs a button too.
+$('hud-restart').addEventListener('click', restart);
+
+/** Non-blocking warning along the top of the stage; pass null to clear it. */
+function setNotice(message) {
+  if (($('notice').textContent || null) === message) return; // called every step
+  $('notice').textContent = message ?? '';
+  $('notice').hidden = !message;
+}
+
+// --- keyboard ---------------------------------------------------------------
+window.addEventListener('keydown', (e) => {
+  // Leave browser shortcuts such as Ctrl+R and Cmd+D alone.
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const key = e.key.toLowerCase();
+  if (key === 'r') restart();
+  if (key === 'd') renderer.toggleDebug();
+});
+
+// --- pointer ----------------------------------------------------------------
+pointer.on('pickStart', ({ x, y }) => {
+  cursor = { x, y };
+  if (gs.state !== 'playing') return;
+  const ball = pickDraggable(scene.balls, x, y, GRAB_RADIUS);
+  if (ball) drag.start(ball, x, y);
+});
+
+pointer.on('drag', ({ x, y }) => {
+  cursor = { x, y };
+  drag.moveTo(x, y);
+});
+
+pointer.on('pickEnd', ({ x, y }) => {
+  if (!drag.ball) return;
+  drag.moveTo(x, y);
+  drag.release(scene.world, scene.balls);
+});
+
+// --- main loop --------------------------------------------------------------
+requestAnimationFrame(function frame(now) {
+  if (gs.state === 'playing') stepper.advance(now, step);
+  else stepper.skip(now);
+
+  if (scene) {
+    renderer.draw(scene.world, {
+      goal: scene.goal,
+      drags: drag.indicators(cursor, scene.world, scene.balls),
+    });
+    $('hud-count').textContent = `${scene.goal.count} / ${scene.goal.required}`;
+    $('hud-fps').textContent = `${renderer.fps.toFixed(0)} fps`;
+  }
+  requestAnimationFrame(frame);
+});
+
+/** One physics step plus game rules. Returns false once the level is over. */
+function step(dt) {
+  stepScene(scene, dt, { cursor });
+
+  const outcome = levelOutcome(scene.goal, scene.balls);
+  if (outcome === 'won' || outcome === 'lost') {
+    endLevel(outcome);
+    return false;
+  }
+  setNotice(outcome === 'short'
+    ? 'Too few loose balls left to finish. Pull one off the structure, or restart.'
+    : null);
+  return true;
+}
+
+function endLevel(result) {
+  drag.cancel();
+  setNotice(null);
+  setState(gs, result);
+  if (result === 'lost') {
+    showOverlay({
+      title: 'No goo balls left',
+      body: 'Every ball is part of the structure, so there are none to deliver.',
+      action: 'Restart',
+      onAction: restart,
+    });
+    return;
+  }
+  const isLast = levelIndex === LEVELS.length - 1;
+  showOverlay({
+    title: 'Level complete',
+    body: `You delivered ${scene.goal.count} goo balls.`,
+    action: isLast ? 'Play again from the start' : 'Next level',
+    onAction: () => loadLevel(isLast ? 0 : levelIndex + 1),
+  });
+}
+
+// A handle for poking at the live scene from the browser console, e.g.
+//   goo.scene.world.gravity.y = 100
+// The Playwright specs read it too, instead of guessing state from pixels.
+window.goo = {
+  get scene() { return scene; },
+  get state() { return gs.state; },
+  get heldBall() { return drag.ball; },
+};
+
+loadLevel(0);

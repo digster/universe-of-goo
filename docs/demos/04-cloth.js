@@ -21,16 +21,26 @@ mountDemo('.demo', ({ ctx, bounds, controls, setOutput, pointer, reset }) => {
     }
     grid.push(row);
   }
+  // Diagonals are built once, while the grid is square, so their rest lengths
+  // describe an undeformed cloth. Toggling only adds or removes them.
+  const diagonals = [];
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       if (x + 1 < cols) world.addConstraint(makeConstraint(grid[y][x], grid[y][x + 1], { stiffness: 1 }));
       if (y + 1 < rows) world.addConstraint(makeConstraint(grid[y][x], grid[y + 1][x], { stiffness: 1 }));
-      if (controls.shear.value && x + 1 < cols && y + 1 < rows) {
-        world.addConstraint(makeConstraint(grid[y][x], grid[y + 1][x + 1], { stiffness: 0.5 }));
-        world.addConstraint(makeConstraint(grid[y + 1][x], grid[y][x + 1], { stiffness: 0.5 }));
+      if (x + 1 < cols && y + 1 < rows) {
+        diagonals.push(makeConstraint(grid[y][x], grid[y + 1][x + 1], { stiffness: 0.5 }));
+        diagonals.push(makeConstraint(grid[y + 1][x], grid[y][x + 1], { stiffness: 0.5 }));
       }
     }
   }
+  let shearOn = false;
+  const syncShear = () => {
+    if (controls.shear.value === shearOn) return;
+    shearOn = controls.shear.value;
+    for (const c of diagonals) shearOn ? world.addConstraint(c) : world.removeConstraint(c);
+  };
+  syncShear();
 
   let dragging = null;
   pointer.on('down', ({ x, y }) => {
@@ -43,6 +53,7 @@ mountDemo('.demo', ({ ctx, bounds, controls, setOutput, pointer, reset }) => {
 
   return (dt) => {
     if (controls.reset.pressed) { reset(); return; }
+    syncShear();
     world.step(dt);
 
     clearDemo(ctx, bounds);
